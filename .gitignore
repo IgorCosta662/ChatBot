@@ -1,0 +1,14 @@
+# Dependencias
+node_modules/
+
+# Build de producao
+dist/
+
+# Sessao privada do WhatsApp e arquivos temporarios
+data/wa-session/
+data/*.tmp
+*.log
+
+# Variaveis de ambiente e segredos
+.env
+.env.*

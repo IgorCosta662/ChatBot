@@ -1,0 +1,1 @@
+poderia adcionar as mesma funcionalidaes que o tem ManyChat

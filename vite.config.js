@@ -1,0 +1,23 @@
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    port: 5173,
+    proxy: {
+      '/api': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
+      '/widget.js': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      },
+      '/widget-demo.html': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
+      }
+    }
+  }
+});
