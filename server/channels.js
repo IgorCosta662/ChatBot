@@ -1,21 +1,33 @@
-import { getDb, saveDb } from './db.js';
+import { getDb, saveDb, getActiveCompanyId, listCompanies } from './db.js';
 import { searchKnowledgeBase, detectLeadData, analyzeCustomerSentiment } from './ragEngine.js';
 import { generateChatCompletion } from './aiProviders.js';
 import {
   tryExecuteManyChatFlow,
-  generateHumanAttendantReply
+  generateHumanAttendantReply,
+  findRelevantCatalogImage
 } from './humanAttendantEngine.js';
 
-let telegramPollingTimer = null;
-let telegramLastUpdateId = 0;
-let telegramStatus = { running: false, botUsername: '', lastError: null };
+// Mapa de bots Telegram simultâneos por empresa
+const telegramManagers = new Map();
+
+function getTelegramEntry(companyId = null) {
+  const cid = companyId || getActiveCompanyId();
+  if (!telegramManagers.has(cid)) {
+    telegramManagers.set(cid, {
+      timer: null,
+      lastUpdateId: 0,
+      status: { running: false, botUsername: '', lastError: null }
+    });
+  }
+  return telegramManagers.get(cid);
+}
 
 /**
  * Processa mensagens externas (Widget do site, Telegram, WhatsApp, Discord)
- * registrando na Central Ao Vivo (Inbox), capturando Leads automaticamente e
- * respondendo com IA + RAG (a menos que um humano tenha assumido o chat!).
+ * isoladas por Empresa (companyId), capturando Leads e respondendo com IA Closer + Catálogo!
  */
 export async function handleIncomingChannelMessage({
+  companyId = null,
   channel,
   externalSessionId,
   customerName = 'Visitante',
@@ -23,10 +35,10 @@ export async function handleIncomingChannelMessage({
   text = '',
   personaIdOverride = null
 }) {
-  const db = getDb();
+  const cid = companyId || getActiveCompanyId();
+  const db = getDb(cid);
   const now = new Date().toISOString();
 
-  // Localiza ou cria conversa na Central Ao Vivo (Inbox)
   let thread = db.inbox.find(t => t.id === externalSessionId);
   if (!thread) {
     thread = {
@@ -47,7 +59,6 @@ export async function handleIncomingChannelMessage({
   thread.updatedAt = now;
   thread.unread = (thread.unread || 0) + 1;
 
-  // Analisa sentimento e intenção de compra automaticamente
   const sentInfo = analyzeCustomerSentiment(text);
   thread.sentiment = sentInfo.sentiment;
   thread.sentimentLabel = sentInfo.label;
@@ -60,11 +71,9 @@ export async function handleIncomingChannelMessage({
     createdAt: now
   });
 
-  // Atualiza estatísticas
   db.analytics.totalMessages = (db.analytics.totalMessages || 0) + 1;
   db.analytics.byChannel[channel] = (db.analytics.byChannel[channel] || 0) + 1;
 
-  // Detecta automaticamente dados de Lead (E-mail / Telefone)
   const leadDetected = detectLeadData(text);
   if (leadDetected) {
     const exists = db.leads.find(
@@ -73,6 +82,8 @@ export async function handleIncomingChannelMessage({
         (leadDetected.phone && l.phone === leadDetected.phone)
     );
     if (!exists) {
+      const avgCatalogPrice =
+        (db.catalog || []).find(p => p.active !== false)?.price || 197;
       db.leads.unshift({
         id: `lead-${Date.now()}`,
         name: thread.customerName || 'Lead Capturado',
@@ -80,7 +91,7 @@ export async function handleIncomingChannelMessage({
         phone: leadDetected.phone || '',
         channel,
         interest: text.slice(0, 90),
-        dealValue: 247,
+        dealValue: Number(avgCatalogPrice),
         temperature: sentInfo.temperature || 'hot',
         status: 'Novo',
         createdAt: now
@@ -91,7 +102,6 @@ export async function handleIncomingChannelMessage({
     }
   }
 
-  // Verifica se o Piloto Automático Global ou do Canal específico está pausado
   const isGlobalAuto = db.settings?.globalAutoReply !== false;
   let isChannelAuto = true;
   if (channel === 'widget') isChannelAuto = db.widget?.autoReplyEnabled !== false;
@@ -99,18 +109,18 @@ export async function handleIncomingChannelMessage({
   if (channel === 'instagram') isChannelAuto = db.channels?.instagram?.autoReplyEnabled !== false;
   if (channel === 'telegram') isChannelAuto = db.channels?.telegram?.autoReplyEnabled !== false;
 
-  // Se o chat estiver em atendimento humano ('human') ou o bot daquele canal estiver pausado
   if (thread.status === 'human' || !isGlobalAuto || !isChannelAuto) {
-    saveDb();
+    saveDb(cid);
     return {
       repliedByBot: false,
       status: thread.status,
       thread,
-      replyText: null
+      replyText: null,
+      productImageUrl: ''
     };
   }
 
-  // 0) Verifica Funis de Automação Estilo ManyChat (Multi-canal: Instagram, WhatsApp, Telegram, Site!)
+  // 0) Funis ManyChat
   const mcResult = tryExecuteManyChatFlow({
     db,
     channel,
@@ -127,23 +137,24 @@ export async function handleIncomingChannelMessage({
       createdAt: new Date().toISOString()
     });
     recordBotLog(db, channel, thread.customerName, text, mcResult.replyText);
-    saveDb();
+    saveDb(cid);
     return {
       repliedByBot: true,
       status: thread.status,
       thread,
       replyText: mcResult.replyText,
-      publicCommentReply: mcResult.publicCommentReply || ''
+      publicCommentReply: mcResult.publicCommentReply || '',
+      productImageUrl: ''
     };
   }
 
-  // Tratamento especial para Instagram: Menção nos Stories ou Gatilho de Comentário (estilo ManyChat!)
+  // Instagram Story / Comentários
   if (channel === 'instagram') {
     const igCfg = db.channels?.instagram || {};
     if (text.startsWith('[STORY_MENTION]') && igCfg.replyStoryMentions !== false) {
       const storyReply =
         igCfg.storyReplyText ||
-        'Uau, obrigado por nos marcar no seu Story!  Como posso ajudar você hoje?';
+        'Uau, obrigado por nos marcar no seu Story! Como posso ajudar você hoje?';
       thread.messages.push({
         id: `im-${Date.now()}-b`,
         sender: 'bot',
@@ -151,7 +162,7 @@ export async function handleIncomingChannelMessage({
         createdAt: new Date().toISOString()
       });
       recordBotLog(db, channel, thread.customerName, text, storyReply);
-      saveDb();
+      saveDb(cid);
       return { repliedByBot: true, status: thread.status, thread, replyText: storyReply };
     }
 
@@ -170,7 +181,7 @@ export async function handleIncomingChannelMessage({
           createdAt: new Date().toISOString()
         });
         recordBotLog(db, channel, thread.customerName, text, dmText);
-        saveDb();
+        saveDb(cid);
         return {
           repliedByBot: true,
           status: thread.status,
@@ -182,13 +193,11 @@ export async function handleIncomingChannelMessage({
     }
   }
 
-  // Verifica Fluxos Comerciais ativos
   const lowerMsg = text.toLowerCase();
   const flowsMatched = (db.flows || []).filter(
     f => f.active && (f.keywords || []).some(k => lowerMsg.includes(k.toLowerCase()))
   );
 
-  // Se disparou transbordo humano
   const handoffFlow = flowsMatched.find(f => f.action === 'human_handoff');
   if (handoffFlow) {
     thread.status = 'human';
@@ -201,11 +210,10 @@ export async function handleIncomingChannelMessage({
       text: replyText,
       createdAt: new Date().toISOString()
     });
-    saveDb();
+    saveDb(cid);
     return { repliedByBot: true, status: 'human', thread, replyText };
   }
 
-  // Busca RAG
   const ragDocs = searchKnowledgeBase(text, db.knowledge, 3);
   if (ragDocs.length > 0) {
     db.analytics.ragHits = (db.analytics.ragHits || 0) + 1;
@@ -220,6 +228,7 @@ export async function handleIncomingChannelMessage({
   }));
 
   const isFirstCustMsg = thread.messages.filter(m => m.sender === 'customer').length <= 1;
+  const productImageUrl = findRelevantCatalogImage(db, text);
 
   let replyText = '';
   if ((db.settings.activeProvider || 'local') === 'local') {
@@ -228,30 +237,34 @@ export async function handleIncomingChannelMessage({
       userMessage: text,
       customerName: thread.customerName,
       ragDocs,
-      isFirstInteraction: isFirstCustMsg
+      isFirstInteraction: isFirstCustMsg,
+      channel
     });
     db.analytics.byProvider.local = (db.analytics.byProvider.local || 0) + 1;
   } else {
     try {
       const completion = await generateChatCompletion({
+        companyId: cid,
         provider: db.settings.activeProvider,
         model: db.settings.activeModel,
         settings: db.settings,
         messages: historyForAi,
         persona,
         ragDocs,
-        flowsMatched
+        flowsMatched,
+        channel
       });
       replyText = completion.text;
       db.analytics.byProvider[completion.provider] =
         (db.analytics.byProvider[completion.provider] || 0) + 1;
-    } catch (err) {
+    } catch {
       replyText = await generateHumanAttendantReply({
         db,
         userMessage: text,
         customerName: thread.customerName,
         ragDocs,
-        isFirstInteraction: isFirstCustMsg
+        isFirstInteraction: isFirstCustMsg,
+        channel
       });
     }
   }
@@ -264,8 +277,14 @@ export async function handleIncomingChannelMessage({
   });
 
   recordBotLog(db, channel, thread.customerName, text, replyText);
-  saveDb();
-  return { repliedByBot: true, status: thread.status, thread, replyText };
+  saveDb(cid);
+  return {
+    repliedByBot: true,
+    status: thread.status,
+    thread,
+    replyText,
+    productImageUrl
+  };
 }
 
 function recordBotLog(db, channel, customerName, incomingText, botReply) {
@@ -282,12 +301,12 @@ function recordBotLog(db, channel, customerName, incomingText, botReply) {
 }
 
 /**
- * Envia mensagem ativa de operador humano para canais externos (ex: Telegram, WhatsApp, Discord)
+ * Envia mensagem ativa de operador humano para canais externos da empresa correspondente
  */
-export async function dispatchOperatorReplyToExternalChannel(thread, text) {
-  const db = getDb();
+export async function dispatchOperatorReplyToExternalChannel(thread, text, companyId = null) {
+  const cid = companyId || getActiveCompanyId();
+  const db = getDb(cid);
 
-  // Telegram: id formato "tg-<chatId>"
   if (thread.channel === 'telegram' && thread.id.startsWith('tg-')) {
     const token = db.channels?.telegram?.botToken?.trim();
     const chatId = thread.id.replace('tg-', '');
@@ -300,43 +319,37 @@ export async function dispatchOperatorReplyToExternalChannel(thread, text) {
     }
   }
 
-  // WhatsApp Direto via QR Code: id formato "waqr-<jid>"
   if (thread.channel === 'whatsapp' && thread.id.startsWith('waqr-')) {
     const jid = thread.id.replace('waqr-', '');
     try {
       const { sendWhatsAppQrMessage } = await import('./whatsappQrService.js');
-      await sendWhatsAppQrMessage(jid, text);
+      await sendWhatsAppQrMessage(jid, text, false, cid);
     } catch (err) {
       console.error('Aviso ao enviar resposta humana via WhatsApp QR:', err.message);
     }
     return;
   }
 
-  // WhatsApp Cloud API: id formato "wa-<phone>"
   if (thread.channel === 'whatsapp' && thread.id.startsWith('wa-')) {
     const wa = db.channels?.whatsapp || {};
     const toPhone = thread.id.replace('wa-', '');
     if (wa.accessToken && wa.phoneNumberId && toPhone) {
-      await fetch(
-        `https://graph.facebook.com/v20.0/${wa.phoneNumberId}/messages`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${wa.accessToken}`
-          },
-          body: JSON.stringify({
-            messaging_product: 'whatsapp',
-            to: toPhone,
-            type: 'text',
-            text: { body: text }
-          })
-        }
-      ).catch(() => {});
+      await fetch(`https://graph.facebook.com/v20.0/${wa.phoneNumberId}/messages`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${wa.accessToken}`
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          to: toPhone,
+          type: 'text',
+          text: { body: text }
+        })
+      }).catch(() => {});
     }
   }
 
-  // Instagram Direct Oficial (Meta Graph API): id formato "ig-<igScopedId>"
   if (thread.channel === 'instagram' && thread.id.startsWith('ig-')) {
     const ig = db.channels?.instagram || {};
     const recipientId = thread.id.replace('ig-', '');
@@ -357,7 +370,6 @@ export async function dispatchOperatorReplyToExternalChannel(thread, text) {
     return;
   }
 
-  // Discord Webhook
   if (thread.channel === 'discord' && db.channels?.discord?.webhookUrl) {
     await fetch(db.channels.discord.webhookUrl, {
       method: 'POST',
@@ -368,20 +380,22 @@ export async function dispatchOperatorReplyToExternalChannel(thread, text) {
 }
 
 /**
- * Gerenciador Real de Long-Polling do Telegram Bot
+ * Gerenciador Real de Long-Polling do Telegram Bot (por empresa)
  */
-export async function syncTelegramBot() {
-  const db = getDb();
+export async function syncTelegramBot(companyId = null) {
+  const cid = companyId || getActiveCompanyId();
+  const entry = getTelegramEntry(cid);
+  const db = getDb(cid);
   const tg = db.channels?.telegram || {};
 
-  if (telegramPollingTimer) {
-    clearTimeout(telegramPollingTimer);
-    telegramPollingTimer = null;
+  if (entry.timer) {
+    clearTimeout(entry.timer);
+    entry.timer = null;
   }
 
   if (!tg.enabled || !tg.botToken?.trim()) {
-    telegramStatus = { running: false, botUsername: '', lastError: null };
-    return telegramStatus;
+    entry.status = { running: false, botUsername: '', lastError: null };
+    return entry.status;
   }
 
   const token = tg.botToken.trim();
@@ -389,33 +403,33 @@ export async function syncTelegramBot() {
     const meRes = await fetch(`https://api.telegram.org/bot${token}/getMe`);
     const meData = await meRes.json();
     if (!meData.ok) {
-      telegramStatus = {
+      entry.status = {
         running: false,
         botUsername: '',
         lastError: meData.description || 'Token inválido do Telegram'
       };
-      return telegramStatus;
+      return entry.status;
     }
 
-    telegramStatus = {
+    entry.status = {
       running: true,
       botUsername: meData.result?.username || 'BotAtivo',
       lastError: null
     };
-    db.channels.telegram.botUsername = telegramStatus.botUsername;
-    saveDb();
+    db.channels.telegram.botUsername = entry.status.botUsername;
+    saveDb(cid);
 
     const pollLoop = async () => {
-      const currentDb = getDb();
+      const currentDb = getDb(cid);
       if (!currentDb.channels?.telegram?.enabled) return;
       try {
         const res = await fetch(
-          `https://api.telegram.org/bot${token}/getUpdates?offset=${telegramLastUpdateId + 1}&timeout=10`
+          `https://api.telegram.org/bot${token}/getUpdates?offset=${entry.lastUpdateId + 1}&timeout=10`
         );
         const data = await res.json();
         if (data.ok && Array.isArray(data.result)) {
           for (const upd of data.result) {
-            telegramLastUpdateId = Math.max(telegramLastUpdateId, upd.update_id);
+            entry.lastUpdateId = Math.max(entry.lastUpdateId, upd.update_id);
             const msg = upd.message;
             if (msg && msg.text) {
               const chatId = msg.chat.id;
@@ -424,6 +438,7 @@ export async function syncTelegramBot() {
                 msg.from?.username ||
                 'Usuário Telegram';
               const result = await handleIncomingChannelMessage({
+                companyId: cid,
                 channel: 'telegram',
                 externalSessionId: `tg-${chatId}`,
                 customerName: name,
@@ -445,21 +460,27 @@ export async function syncTelegramBot() {
           }
         }
       } catch (err) {
-        telegramStatus.lastError = err.message;
+        entry.status.lastError = err.message;
       }
-      if (getDb().channels?.telegram?.enabled) {
-        telegramPollingTimer = setTimeout(pollLoop, 2000);
+      if (getDb(cid).channels?.telegram?.enabled) {
+        entry.timer = setTimeout(pollLoop, 2000);
       }
     };
 
     pollLoop();
-    return telegramStatus;
+    return entry.status;
   } catch (err) {
-    telegramStatus = { running: false, botUsername: '', lastError: err.message };
-    return telegramStatus;
+    entry.status = { running: false, botUsername: '', lastError: err.message };
+    return entry.status;
   }
 }
 
-export function getTelegramStatus() {
-  return telegramStatus;
+export function syncAllTelegramBots() {
+  for (const comp of listCompanies()) {
+    syncTelegramBot(comp.id).catch(() => {});
+  }
+}
+
+export function getTelegramStatus(companyId = null) {
+  return getTelegramEntry(companyId).status;
 }

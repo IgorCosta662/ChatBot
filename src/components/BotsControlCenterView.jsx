@@ -16,7 +16,8 @@ import {
   Settings2,
   LayoutGrid,
   Flame,
-  Target
+  Target,
+  LogOut
 } from 'lucide-react';
 
 export default function BotsControlCenterView({
@@ -28,7 +29,8 @@ export default function BotsControlCenterView({
   onSimulateIncoming,
   onOpenInbox,
   onOpenWhatsAppScreen,
-  onOpenMultiScreen
+  onOpenMultiScreen,
+  onSyncBootstrap
 }) {
   const [waState, setWaState] = useState(
     db.whatsappQrState || { status: 'disconnected', qrDataUrl: null }
@@ -72,6 +74,26 @@ export default function BotsControlCenterView({
     const r = await fetch('/api/whatsapp-qr/connect', { method: 'POST' });
     const d = await r.json();
     if (d.state) setWaState(d.state);
+  };
+
+  const disconnectWaQr = async () => {
+    setWaState({
+      status: 'disconnected',
+      qrDataUrl: null,
+      meNumber: '',
+      meName: '',
+      syncedChatsCount: 0,
+      lastError: null,
+      connectedAt: null
+    });
+    const r = await fetch('/api/whatsapp-qr/logout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clearChats: true })
+    });
+    const d = await r.json();
+    if (d.state) setWaState(d.state);
+    if (d.bootstrap) onSyncBootstrap?.(d.bootstrap);
   };
 
   const handleSaveInstagram = async nextIg => {
@@ -284,24 +306,38 @@ export default function BotsControlCenterView({
           </div>
 
           <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-            {waState.status !== 'connected' ? (
-              <button
-                type="button"
-                onClick={startWaQr}
-                className="px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1.5"
-              >
-                <QrCode className="w-4 h-4" />
-                {waState.status === 'connecting' ? 'Gerando QR...' : 'Gerar QR Code WhatsApp'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onOpenWhatsAppScreen}
-                className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow"
-              >
-                <CheckCircle2 className="w-4 h-4" /> Abrir Tela do WhatsApp Web
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {waState.status !== 'connected' ? (
+                <button
+                  type="button"
+                  onClick={startWaQr}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <QrCode className="w-4 h-4" />
+                  {waState.status === 'connecting' ? 'Gerando QR...' : 'Gerar QR Code WhatsApp'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenWhatsAppScreen}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow"
+                >
+                  <CheckCircle2 className="w-4 h-4" /> Abrir Tela do WhatsApp Web
+                </button>
+              )}
+
+              {(waState.status === 'connected' ||
+                waState.status === 'qr_ready' ||
+                waState.status === 'connecting') && (
+                <button
+                  type="button"
+                  onClick={disconnectWaQr}
+                  className="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/30 text-xs font-bold flex items-center gap-1.5 transition"
+                >
+                  <LogOut className="w-3.5 h-3.5" /> Desconectar
+                </button>
+              )}
+            </div>
 
             <button
               type="button"

@@ -14,7 +14,9 @@ import {
   ShoppingBag,
   Search,
   LayoutGrid,
-  GitBranch
+  GitBranch,
+  Building2,
+  Plus
 } from 'lucide-react';
 import ChatStudioView from './components/ChatStudioView.jsx';
 import BotsControlCenterView from './components/BotsControlCenterView.jsx';
@@ -74,7 +76,17 @@ export default function App() {
     try {
       const res = await fetch('/api/inbox');
       const data = await res.json();
-      setDb(prev => (prev ? { ...prev, inbox: data.inbox, leads: data.leads } : prev));
+      setDb(prev =>
+        prev
+          ? {
+              ...prev,
+              inbox: data.inbox,
+              leads: data.leads,
+              ...(data.whatsappQrState ? { whatsappQrState: data.whatsappQrState } : {}),
+              ...(data.whatsappStates ? { whatsappStates: data.whatsappStates } : {})
+            }
+          : prev
+      );
     } catch {}
   };
 
@@ -293,6 +305,64 @@ export default function App() {
     }
   };
 
+  // Handlers Multi-Empresas
+  const handleSelectCompany = async companyId => {
+    const res = await fetch('/api/companies/select', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ companyId })
+    });
+    const data = await res.json();
+    if (data.bootstrap) {
+      setDb(data.bootstrap);
+      setTelegramStatus(data.bootstrap.telegramStatus || { running: false });
+      setActiveConvId(data.bootstrap.conversations?.[0]?.id || null);
+    } else {
+      await fetchBootstrap();
+    }
+  };
+
+  const handleCreateCompany = async payload => {
+    const res = await fetch('/api/companies', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (data.bootstrap) {
+      setDb(data.bootstrap);
+      setTelegramStatus(data.bootstrap.telegramStatus || { running: false });
+      setActiveConvId(data.bootstrap.conversations?.[0]?.id || null);
+    } else {
+      await fetchBootstrap();
+    }
+  };
+
+  const handleToggleCompanyBot = async (companyId, enabled) => {
+    const res = await fetch(`/api/companies/${companyId}/toggle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled })
+    });
+    const data = await res.json();
+    if (data.bootstrap) {
+      setDb(data.bootstrap);
+    } else {
+      await fetchBootstrap();
+    }
+  };
+
+  const handleDeleteCompany = async companyId => {
+    const res = await fetch(`/api/companies/${companyId}`, { method: 'DELETE' });
+    const data = await res.json();
+    if (data.bootstrap) {
+      setDb(data.bootstrap);
+      setActiveConvId(data.bootstrap.conversations?.[0]?.id || null);
+    } else {
+      await fetchBootstrap();
+    }
+  };
+
   const totalUnreadInbox = (db.inbox || []).reduce((acc, t) => acc + (t.unread || 0), 0);
 
   const navItems = [
@@ -398,8 +468,47 @@ export default function App() {
         onCreateConversation={() => handleCreateConversation()}
       />
 
-      {/* CONTEÚDO DA VIEW ATIVA */}
-      <main className="flex-1 h-full overflow-hidden">
+      {/* CONTEÚDO DA VIEW ATIVA + BARRA DE SELEÇÃO RÁPIDA DE EMPRESA */}
+      <main className="flex-1 h-full flex flex-col overflow-hidden">
+        <header className="h-11 shrink-0 px-4 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="hidden sm:inline-flex items-center gap-1 text-slate-400 font-medium">
+              <Building2 className="w-3.5 h-3.5 text-emerald-400" /> Empresa Ativa:
+            </span>
+            <select
+              value={db.activeCompanyId || 'comp-main'}
+              onChange={e => handleSelectCompany(e.target.value)}
+              className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-white font-bold text-xs focus:outline-none focus:border-emerald-500 max-w-[240px]"
+            >
+              {(db.companies || [{ id: 'comp-main', name: db.settings?.companyName || 'Sua Empresa' }]).map(
+                c => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.productsCount ?? 0} itens)
+                  </option>
+                )
+              )}
+            </select>
+            <button
+              type="button"
+              onClick={() => setActiveNav('settings')}
+              className="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 font-semibold flex items-center gap-1 transition"
+              title="Gerenciar ou cadastrar novas empresas"
+            >
+              <Plus className="w-3.5 h-3.5" /> Nova Empresa
+            </button>
+          </div>
+
+          <div className="hidden md:flex items-center gap-3 text-[11px] text-slate-400">
+            <span>
+              Catálogo: <strong className="text-emerald-400">{db.catalog?.length || 0}</strong>
+            </span>
+            <span>
+              Empresas Simultâneas: <strong className="text-indigo-400">{db.companies?.length || 1}</strong>
+            </span>
+          </div>
+        </header>
+
+        <div key={db.activeCompanyId || 'comp-main'} className="flex-1 overflow-hidden">
         {activeNav === 'studio' && (
           <ChatStudioView
             db={db}
@@ -456,6 +565,9 @@ export default function App() {
             onOpenInbox={() => setActiveNav('inbox')}
             onOpenWhatsAppScreen={() => setActiveNav('whatsapp')}
             onOpenMultiScreen={() => setActiveNav('multiscreen')}
+            onSyncBootstrap={nextBootstrap =>
+              nextBootstrap ? setDb(nextBootstrap) : fetchBootstrap()
+            }
           />
         )}
 
@@ -475,12 +587,23 @@ export default function App() {
             onToggleBot={handleToggleBot}
             onSimulateIncoming={handleSimulateIncoming}
             onRefreshInbox={refreshInboxFast}
+            onSyncBootstrap={nextBootstrap =>
+              nextBootstrap ? setDb(nextBootstrap) : fetchBootstrap()
+            }
           />
         )}
 
         {activeNav === 'sales' && (
           <CatalogCampaignsView
             db={db}
+            onSaveCategories={async categories => {
+              await fetch('/api/catalog/categories', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ categories })
+              });
+              fetchBootstrap();
+            }}
             onSaveProduct={async prod => {
               await fetch('/api/catalog', {
                 method: 'POST',
@@ -664,8 +787,14 @@ export default function App() {
               await fetch('/api/admin/reset', { method: 'POST' });
               fetchBootstrap();
             }}
+            onSelectCompany={handleSelectCompany}
+            onCreateCompany={handleCreateCompany}
+            onToggleCompanyBot={handleToggleCompanyBot}
+            onDeleteCompany={handleDeleteCompany}
+            onNavigate={setActiveNav}
           />
         )}
+        </div>
       </main>
     </div>
   );

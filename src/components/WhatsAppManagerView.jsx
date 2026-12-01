@@ -24,7 +24,8 @@ export default function WhatsAppManagerView({
   onChangeThreadStatus,
   onToggleBot,
   onSimulateIncoming,
-  onRefreshInbox
+  onRefreshInbox,
+  onSyncBootstrap
 }) {
   const [waState, setWaState] = useState(
     db.whatsappQrState || { status: 'disconnected', qrDataUrl: null }
@@ -51,21 +52,26 @@ export default function WhatsAppManagerView({
   const [newPhone, setNewPhone] = useState('');
   const [newFirstMsg, setNewFirstMsg] = useState('Olá! Tudo bem?');
   const [feedback, setFeedback] = useState('');
+  const [disconnecting, setDisconnecting] = useState(false);
+  const disconnectingRef = useRef(false);
   const messagesEndRef = useRef(null);
 
   const pollStatus = async () => {
+    if (disconnectingRef.current) return;
     try {
       const r = await fetch('/api/whatsapp-qr/status');
       const data = await r.json();
-      if (data.state) setWaState(data.state);
+      if (data.state && !disconnectingRef.current) setWaState(data.state);
     } catch {}
   };
 
   useEffect(() => {
     pollStatus();
     const timer = setInterval(() => {
-      pollStatus();
-      onRefreshInbox?.();
+      if (!disconnectingRef.current) {
+        pollStatus();
+        onRefreshInbox?.();
+      }
     }, 2000);
     return () => clearInterval(timer);
   }, []);
@@ -103,6 +109,7 @@ export default function WhatsAppManagerView({
     db.settings?.globalAutoReply !== false;
 
   const handleConnect = async () => {
+    disconnectingRef.current = false;
     setWaState(prev => ({ ...prev, status: 'connecting', lastError: null }));
     const r = await fetch('/api/whatsapp-qr/connect', { method: 'POST' });
     const data = await r.json();
@@ -110,10 +117,41 @@ export default function WhatsAppManagerView({
   };
 
   const handleLogout = async () => {
-    if (!window.confirm('Deseja desconectar este aparelho do WhatsApp?')) return;
-    const r = await fetch('/api/whatsapp-qr/logout', { method: 'POST' });
-    const data = await r.json();
-    if (data.state) setWaState(data.state);
+    if (disconnecting) return;
+    disconnectingRef.current = true;
+    setDisconnecting(true);
+    setSelectedThreadId(null);
+    setWaState({
+      status: 'disconnected',
+      qrDataUrl: null,
+      meNumber: '',
+      meName: '',
+      syncedChatsCount: 0,
+      lastError: null,
+      connectedAt: null
+    });
+
+    try {
+      const r = await fetch('/api/whatsapp-qr/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clearChats: true })
+      });
+      const data = await r.json();
+      if (data.state) setWaState(data.state);
+      if (data.bootstrap) {
+        onSyncBootstrap?.(data.bootstrap);
+      } else {
+        onRefreshInbox?.();
+      }
+    } catch {
+      onRefreshInbox?.();
+    } finally {
+      setTimeout(() => {
+        disconnectingRef.current = false;
+        setDisconnecting(false);
+      }, 600);
+    }
   };
 
   const handleSendInChat = async e => {
@@ -236,14 +274,22 @@ export default function WhatsAppManagerView({
             <Settings2 className="w-4 h-4" />
           </button>
 
-          {isConnected && (
+          {(isConnected || isQrReady || isConnecting || waThreads.length > 0) && (
             <button
               type="button"
+              disabled={disconnecting}
               onClick={handleLogout}
-              className="p-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300"
-              title="Desconectar WhatsApp"
+              className="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 text-xs font-bold flex items-center gap-1.5 transition"
+              title="Desconectar aparelho e limpar conversas da tela"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-3.5 h-3.5" />
+              {disconnecting
+                ? 'Saindo...'
+                : isConnected
+                ? 'Desconectar'
+                : isQrReady || isConnecting
+                ? 'Cancelar QR'
+                : 'Limpar Tela'}
             </button>
           )}
         </div>

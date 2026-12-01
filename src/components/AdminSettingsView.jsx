@@ -23,8 +23,10 @@ import {
   ShieldCheck,
   Flame,
   DollarSign,
-  Target
+  Target,
+  Layers
 } from 'lucide-react';
+import MultiCompanyTab from './MultiCompanyTab.jsx';
 
 export default function AdminSettingsView({
   db,
@@ -36,9 +38,14 @@ export default function AdminSettingsView({
   onTestHumanAttendant,
   onDetectOllama,
   onImportDb,
-  onResetDb
+  onResetDb,
+  onSelectCompany,
+  onCreateCompany,
+  onToggleCompanyBot,
+  onDeleteCompany,
+  onNavigate
 }) {
-  const [tab, setTab] = useState('company'); // 'company' | 'messages' | 'objections' | 'ai' | 'analytics'
+  const [tab, setTab] = useState('companies'); // 'companies' | 'company' | 'messages' | 'objections' | 'ai' | 'analytics'
   const [form, setForm] = useState(db.settings || {});
   const [hp, setHp] = useState({
     companyName: db.settings?.companyName || 'Sua Empresa Tech',
@@ -151,7 +158,12 @@ export default function AdminSettingsView({
 
       <div className="flex flex-wrap gap-1.5 bg-slate-200 dark:bg-slate-900 p-1.5 rounded-2xl border border-slate-300 dark:border-slate-800 text-xs font-semibold">
         {[
-          { id: 'company', label: 'Empresa & Atendente Humano', icon: Building2 },
+          {
+            id: 'companies',
+            label: `Minhas Empresas / Lojas (${db.companies?.length || 1})`,
+            icon: Layers
+          },
+          { id: 'company', label: 'Perfil desta Empresa & Closer', icon: Building2 },
           {
             id: 'messages',
             label: `Mensagens Específicas (${db.specificMessages?.length || 0})`,
@@ -182,6 +194,20 @@ export default function AdminSettingsView({
           );
         })}
       </div>
+
+      {/* =====================================================================
+          ABA 0: GERENCIADOR MULTI-EMPRESAS & LOJAS SIMULTÂNEAS
+         ===================================================================== */}
+      {tab === 'companies' && (
+        <MultiCompanyTab
+          db={db}
+          onSelectCompany={onSelectCompany}
+          onCreateCompany={onCreateCompany}
+          onToggleCompanyBot={onToggleCompanyBot}
+          onDeleteCompany={onDeleteCompany}
+          onNavigate={onNavigate}
+        />
+      )}
 
       {/* =====================================================================
           ABA 1: PERFIL DA EMPRESA & SUBSTITUTO DE ATENDENTE HUMANO

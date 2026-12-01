@@ -1,38 +1,58 @@
 /**
- * Adaptador Multi-Provedor Unificado:
- * - Google Gemini (REST oficial com suporte a imagens e systemInstruction)
- * - OpenAI (Chat Completions compatível + imagens)
- * - Groq (OpenAI-compatible ultrarrápido)
- * - Anthropic Claude (Messages API)
- * - Ollama Local (http://localhost:11434)
- * - OmniBot Smart Local Engine (Modo Inteligente Offline sem precisar de API Key!)
+ * Adaptador Multi-Provedor Unificado (com suporte Multi-Empresas e Catálogo Rico):
+ * - Google Gemini
+ * - OpenAI
+ * - Groq
+ * - Anthropic Claude
+ * - Ollama Local
+ * - OmniBot Smart Local Engine (Zero API Key)
  */
 
-import { getDb } from './db.js';
-import { generatePixCharge } from './pixGenerator.js';
-import { buildHumanCompanyContext, generateHumanAttendantReply } from './humanAttendantEngine.js';
+import { getDb, getActiveCompanyId } from './db.js';
+import {
+  buildHumanCompanyContext,
+  generateHumanAttendantReply
+} from './humanAttendantEngine.js';
 
-function buildSystemContext({ persona, ragDocs, flowsMatched, attachmentsText, companyName }) {
-  const db = getDb();
+function buildSystemContext({ companyId, persona, ragDocs, flowsMatched, attachmentsText }) {
+  const db = getDb(companyId || getActiveCompanyId());
   const parts = [];
+
   parts.push(
     persona?.systemPrompt ||
-      'Você é o OmniBot Studio, um assistente inteligente completo em português.'
+      'Você é um consultor especialista em atendimento e vendas em português.'
   );
+
   parts.push(buildHumanCompanyContext(db));
+
   if (db.memories && db.memories.length > 0) {
     const memList = db.memories.map(m => `- ${m.fact}`).join('\n');
-    parts.push(`MEMÓRIA DE LONGO PRAZO (Fatos permanentes importantes):\n${memList}`);
+    parts.push(`MEMÓRIA DE LONGO PRAZO DESTA EMPRESA:\n${memList}`);
   }
+
   if (db.catalog && db.catalog.some(p => p.active !== false)) {
     const catList = db.catalog
       .filter(p => p.active !== false)
-      .map(p => `- ${p.name}: R$ ${Number(p.price).toFixed(2)} (${p.description})`)
+      .map((p, idx) => {
+        const regPrice = `R$ ${Number(p.price || 0).toFixed(2)}`;
+        const promo =
+          Number(p.promoPrice || 0) > 0 && Number(p.promoPrice) < Number(p.price)
+            ? ` | Promoção no PIX: R$ ${Number(p.promoPrice).toFixed(2)}`
+            : '';
+        const stock = p.stock ? ` | Estoque: ${p.stock}` : '';
+        const checkout = p.checkoutUrl ? ` | Link Cartão/Checkout: ${p.checkoutUrl}` : '';
+        const img = p.imageUrl?.startsWith('http') ? ` | Foto: ${p.imageUrl}` : '';
+        return `${idx + 1}. [${p.category || 'Geral'}] ${p.name} — Preço: ${regPrice}${promo}${stock} — Benefícios: ${p.description || 'Qualidade garantida'}${checkout}${img}`;
+      })
       .join('\n');
+
     parts.push(
-      `CATÁLOGO ATUAL DE PRODUTOS E SERVIÇOS (Chave PIX da empresa: ${db.pixConfig?.pixKey || 'não definida'}):\n${catList}`
+      `CATÁLOGO OFICIAL DE PRODUTOS E SERVIÇOS DA EMPRESA "${db.settings?.companyName}" (Chave PIX Oficial: ${
+        db.pixConfig?.pixKey || 'não definida'
+      }):\n${catList}`
     );
   }
+
   if (flowsMatched && flowsMatched.length > 0) {
     const hints = flowsMatched
       .map(f => f.response || f.responseHint)
@@ -42,72 +62,37 @@ function buildSystemContext({ persona, ragDocs, flowsMatched, attachmentsText, c
       parts.push(`Instrução de Fluxo Comercial Ativo:\n${hints}`);
     }
   }
+
   if (ragDocs && ragDocs.length > 0) {
     const kbContext = ragDocs
       .map((d, idx) => `[Fonte ${idx + 1}: ${d.title}]\n${d.content}`)
       .join('\n\n');
     parts.push(
-      `BASE DE CONHECIMENTO OFICIAL (Use estas informações com prioridade para responder com precisão):\n${kbContext}`
+      `BASE DE CONHECIMENTO OFICIAL DA EMPRESA (Use com prioridade):\n${kbContext}`
     );
   }
+
   if (attachmentsText) {
     parts.push(`CONTEÚDO DOS ARQUIVOS ANEXADOS PELO USUÁRIO:\n${attachmentsText}`);
   }
+
   return parts.join('\n\n---\n\n');
 }
 
-/**
- * Motor Inteligente Local ("omnibot-smart-v1") — Funciona 100% sem chave de API!
- * Capaz de responder usando o RAG da empresa, analisar CSV/arquivos anexados,
- * calcular expressões matemáticas, gerar mini-apps HTML pro Canvas, diagramas Mermaid e scripts!
- */
 async function generateSmartLocalResponse({
+  companyId = null,
   userMessage = '',
   ragDocs = [],
   flowsMatched = [],
   attachments = [],
   attachmentsText = '',
-  persona
+  channel = 'studio'
 }) {
-  const db = getDb();
+  const db = getDb(companyId || getActiveCompanyId());
   const msg = userMessage.trim();
   const lower = msg.toLowerCase();
 
-  // 0) Se o cliente pedir PIX ou quiser comprar um produto do Catálogo!
-  if (
-    lower.includes('pix') ||
-    lower.includes('quero comprar') ||
-    lower.includes('quero pagar') ||
-    lower.includes('fechar pedido')
-  ) {
-    const activeProducts = (db.catalog || []).filter(p => p.active !== false);
-    const matchedProd =
-      activeProducts.find(p => lower.includes(p.name.toLowerCase().split(' ')[1] || '___')) ||
-      activeProducts[1] ||
-      activeProducts[0];
-    const amount = matchedProd ? Number(matchedProd.price) : 97.0;
-    const pixData = await generatePixCharge({
-      pixKey: db.pixConfig?.pixKey || 'financeiro@suaempresa.com.br',
-      merchantName: db.pixConfig?.merchantName || db.settings?.companyName || 'SUA EMPRESA',
-      merchantCity: db.pixConfig?.merchantCity || 'SAO PAULO',
-      amount,
-      description: matchedProd?.name || 'Pedido OmniBot'
-    });
-
-    return ` **Excelente escolha!** Gerei sua cobrança **PIX Oficial** para **${
-      matchedProd?.name || 'seu pedido'
-    }** no valor de **R$ ${amount.toFixed(2)}**:
-
-- **Chave PIX:** \`${pixData.pixKey}\`
-- **PIX Copia e Cola (Banco Central):**
-\`\`\`text
-${pixData.pixCopyPaste}
-\`\`\`
-
-Assim que concluir o pagamento, envie o comprovante por aqui para liberarmos seu acesso imediatamente! `;
-  }
-
-  // 1) Fluxo de transbordo humano ou resposta direta de fluxo
+  // 1) Fluxo de resposta direta
   const directFlow = flowsMatched.find(f => f.response);
   if (directFlow) {
     return directFlow.response;
@@ -130,38 +115,26 @@ Assim que concluir o pagamento, envie o comprovante por aqui para liberarmos seu
 
 Identifiquei **${Math.max(0, lines.length - 1)} registros** e **${headers.length} colunas** (${headers.map(h => `\`${h}\``).join(', ')}).${mdTable}
 
-#### Principais Observações:
-- Os dados foram carregados e indexados com sucesso para consulta.
-- Você pode clicar em **"Salvar na Base de Conhecimento"** na aba *Base RAG* caso queira que todos os canais usem esses dados permanentemente.
-- Para análises preditivas profundas com LLM generativo em nuvem, você também pode ativar sua chave **Google Gemini / OpenAI / Groq** ou **Ollama** em *Configurações*!`;
+- Você pode salvar esta tabela na aba **Base RAG** desta empresa (${db.settings?.companyName}) para que o bot consulte os itens automaticamente nas vendas!`;
     }
 
     return `### Arquivo Processado: ${names}
 
-Extraí o conteúdo do arquivo com sucesso! Aqui está uma prévia estruturada do documento:
+Extraí o conteúdo do arquivo com sucesso:
 
-> ${(attachmentsText || 'Imagem recebida pronta para inspeção visual com modelos multimodais (Gemini / GPT-4o).').slice(0, 900)}${(attachmentsText || '').length > 900 ? '...' : ''}
-
-**O que deseja fazer a seguir?**
-1. Posso resumir os tópicos centrais;
-2. Você pode adicionar este arquivo à **Base de Conhecimento (RAG)** no menu lateral;
-3. Conecte uma chave Gemini/OpenAI/Ollama para perguntas abertas ilimitadas sobre o documento.`;
+> ${(attachmentsText || 'Imagem recebida pronta para inspeção visual com modelos multimodais (Gemini / GPT-4o).').slice(0, 900)}${(attachmentsText || '').length > 900 ? '...' : ''}`;
   }
 
-  // 3) Geração de App Interativo no Canvas (/app, html, calculadora, jogo, timer, landing page, dashboard)
+  // 3) Geração de App Interativo no Canvas
   if (
     lower.includes('/app') ||
     lower.includes('html') ||
     lower.includes('pomodoro') ||
-    lower.includes('jogo') ||
-    lower.includes('snake') ||
     lower.includes('calculadora') ||
     lower.includes('landing page') ||
     lower.includes('canvas')
   ) {
-    const isCalc = lower.includes('calculadora');
-    if (isCalc) {
-      return `Preparei uma **Calculadora Científica Moderna** pronta para rodar ao vivo! Clique em **"Abrir no Canvas"** no topo do código abaixo:
+    return `Preparei uma **Vitrine / Landing Page de Alta Conversão** para **${db.settings?.companyName || 'Sua Empresa'}** pronta para testar ao vivo! Clique em **"Abrir no Canvas"** acima do código:
 
 \`\`\`html
 <!DOCTYPE html>
@@ -169,188 +142,98 @@ Extraí o conteúdo do arquivo com sucesso! Aqui está uma prévia estruturada d
 <head>
 <meta charset="UTF-8" />
 <style>
-  body { background: #090d16; color: #fff; font-family: system-ui, sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
-  .calc { background: #131b2e; padding: 22px; border-radius: 24px; width: 310px; box-shadow: 0 25px 60px rgba(0,0,0,0.6); border: 1px solid #26324d; }
-  .screen { background: #090d16; border-radius: 14px; padding: 18px; text-align: right; font-size: 32px; font-weight: 700; margin-bottom: 16px; min-height: 42px; overflow-x: auto; color: #a5b4fc; }
-  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-  button { padding: 16px; font-size: 18px; font-weight: 600; border: none; border-radius: 14px; background: #1e293b; color: #f8fafc; cursor: pointer; transition: 0.15s; }
-  button:hover { background: #334155; }
-  .op { background: #4f46e5; }
-  .op:hover { background: #6366f1; }
-  .eq { background: #10b981; grid-column: span 2; }
-  .clr { background: #ef4444; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #090d16; color: #f8fafc; padding: 32px; }
+  .hero { max-width: 760px; margin: 0 auto; text-align: center; }
+  .badge { display: inline-block; padding: 6px 14px; border-radius: 999px; background: rgba(16,185,129,0.15); color: #34d399; font-size: 12px; font-weight: 700; }
+  h1 { font-size: 36px; margin: 14px 0 8px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-top: 28px; text-align: left; }
+  .card { background: #131b2e; border: 1px solid #26324d; border-radius: 20px; padding: 20px; }
+  .price { font-size: 26px; font-weight: 800; color: #34d399; margin: 8px 0; }
+  button { width: 100%; padding: 12px; border: none; border-radius: 12px; background: #10b981; color: white; font-weight: 700; cursor: pointer; margin-top: 10px; }
 </style>
 </head>
 <body>
-  <div class="calc">
-    <div class="screen" id="disp">0</div>
+  <div class="hero">
+    <span class="badge">${db.settings?.companyName || 'Catálogo Oficial'}</span>
+    <h1>Ofertas Especiais Hoje</h1>
+    <p style="color:#94a3b8">${db.humanProfile?.deliveryAndWarranty || 'Atendimento imediato e garantia total'}</p>
     <div class="grid">
-      <button class="clr" onclick="clr()">C</button>
-      <button onclick="ins('(')">(</button>
-      <button onclick="ins(')')">)</button>
-      <button class="op" onclick="ins('/')">÷</button>
-      <button onclick="ins('7')">7</button>
-      <button onclick="ins('8')">8</button>
-      <button onclick="ins('9')">9</button>
-      <button class="op" onclick="ins('*')">×</button>
-      <button onclick="ins('4')">4</button>
-      <button onclick="ins('5')">5</button>
-      <button onclick="ins('6')">6</button>
-      <button class="op" onclick="ins('-')">−</button>
-      <button onclick="ins('1')">1</button>
-      <button onclick="ins('2')">2</button>
-      <button onclick="ins('3')">3</button>
-      <button class="op" onclick="ins('+')">+</button>
-      <button onclick="ins('0')">0</button>
-      <button onclick="ins('.')">.</button>
-      <button class="eq" onclick="solve()">=</button>
+      ${(db.catalog || [])
+        .slice(0, 3)
+        .map(
+          p => `<div class="card">
+        <div style="font-size:11px;color:#818cf8;font-weight:700">${p.category || 'Destaque'}</div>
+        <h3 style="margin:6px 0">${p.name}</h3>
+        <div class="price">R$ ${Number(p.promoPrice > 0 ? p.promoPrice : p.price).toFixed(2)}</div>
+        <p style="font-size:13px;color:#94a3b8">${p.description || ''}</p>
+        <button onclick="alert('Pedido selecionado: ${p.name.replace(/'/g, '')}')">Quero Comprar no PIX</button>
+      </div>`
+        )
+        .join('')}
     </div>
   </div>
-  <script>
-    let exp = '';
-    const d = document.getElementById('disp');
-    function ins(v){ exp += v; d.textContent = exp; }
-    function clr(){ exp = ''; d.textContent = '0'; }
-    function solve(){
-      try { exp = String(Function('return (' + exp + ')')()); d.textContent = exp; }
-      catch { d.textContent = 'Erro'; exp = ''; }
-    }
-  </script>
-</body>
-</html>
-\`\`\``;
-    }
-
-    return `Criei um **Mini-App Pomodoro & Task Studio** interativo em HTML/CSS/JS! Clique no botão **"Abrir no Canvas"** acima do código para usá-lo ao vivo:
-
-\`\`\`html
-<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-<meta charset="UTF-8" />
-<style>
-  body { margin: 0; font-family: system-ui, sans-serif; background: radial-gradient(circle at top, #1e1b4b, #090d16); color: #f8fafc; min-height: 100vh; display: flex; align-items: center; justify-content: center; }
-  .box { background: rgba(30,41,59,0.75); backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.1); border-radius: 24px; padding: 30px; width: 360px; text-align: center; box-shadow: 0 25px 50px rgba(0,0,0,0.4); }
-  .timer { font-size: 64px; font-weight: 800; letter-spacing: 2px; margin: 16px 0; color: #818cf8; }
-  .row { display: flex; gap: 10px; justify-content: center; margin-bottom: 20px; }
-  button { padding: 10px 18px; border-radius: 12px; border: none; font-weight: 600; cursor: pointer; background: #6366f1; color: white; }
-  button.sec { background: #334155; }
-  input { width: 70%; padding: 10px; border-radius: 10px; border: 1px solid #475569; background: #0f172a; color: white; }
-  ul { list-style: none; padding: 0; text-align: left; margin-top: 14px; }
-  li { padding: 8px 12px; background: #0f172a; border-radius: 8px; margin-bottom: 6px; display: flex; justify-content: space-between; font-size: 14px; }
-</style>
-</head>
-<body>
-  <div class="box">
-    <h2 style="margin:0"> Focus Studio</h2>
-    <div class="timer" id="t">25:00</div>
-    <div class="row">
-      <button onclick="toggle()" id="btn">Iniciar</button>
-      <button class="sec" onclick="reset()">Resetar</button>
-    </div>
-    <div>
-      <input id="inp" placeholder="Nova tarefa rápida..." onkeydown="if(event.key==='Enter')add()" />
-      <button onclick="add()">+</button>
-    </div>
-    <ul id="list"></ul>
-  </div>
-  <script>
-    let sec = 1500, run = null;
-    function render(){
-      const m = String(Math.floor(sec/60)).padStart(2,'0');
-      const s = String(sec%60).padStart(2,'0');
-      document.getElementById('t').textContent = m + ':' + s;
-    }
-    function toggle(){
-      if(run){ clearInterval(run); run = null; document.getElementById('btn').textContent='Continuar'; }
-      else { run = setInterval(()=>{ if(sec>0){sec--; render();} }, 1000); document.getElementById('btn').textContent='Pausar'; }
-    }
-    function reset(){ clearInterval(run); run=null; sec=1500; render(); document.getElementById('btn').textContent='Iniciar'; }
-    function add(){
-      const i = document.getElementById('inp');
-      if(!i.value.trim()) return;
-      const li = document.createElement('li');
-      li.innerHTML = '<span> ' + i.value + '</span><span style="cursor:pointer;color:#f87171" onclick="this.parentElement.remove()"></span>';
-      document.getElementById('list').appendChild(li);
-      i.value = '';
-    }
-  </script>
 </body>
 </html>
 \`\`\``;
   }
 
-  // 4) Diagramas Mermaid (/fluxograma, diagrama, arquitetura, mapa mental)
-  if (lower.includes('fluxograma') || lower.includes('mermaid') || lower.includes('diagrama') || lower.includes('mapa mental')) {
-    return `Aqui está o **Diagrama Estruturado** renderizado automaticamente via Mermaid:
+  // 4) Diagramas Mermaid
+  if (lower.includes('fluxograma') || lower.includes('mermaid') || lower.includes('diagrama')) {
+    return `Aqui está o **Funil de Conversão Comercial** da **${db.settings?.companyName}**:
 
 \`\`\`mermaid
 flowchart TD
-    A[" Entrada do Cliente (Site / WhatsApp / Telegram)"] --> B{"IA Identifica Intenção"}
-    B -->|"Dúvida ou Preço"| C[" Consulta Base RAG Oficial"]
-    B -->|"Compra / Orçamento"| D[" Qualifica e Captura Lead no CRM"]
-    B -->|"Solicita Especialista"| E["‍ Transbordo p/ Inbox Humano"]
-    C --> F[" Resposta Instantânea 24/7"]
-    D --> G[" Notifica Equipe Comercial"]
-\`\`\`
-
-Você pode copiar o código fonte ou clicar para expandir o diagrama!`;
+    A["Cliente chama no WhatsApp / Instagram / Site"] --> B{"IA Closer Identifica Desejo"}
+    B -->|"Pede Catálogo ou Preço"| C["Envia Catálogo Rico c/ Foto + Oferta PIX"]
+    B -->|"Diz que está caro"| D["Contorna Objeção + Aplica Desconto Autorizado"]
+    C --> E["Gera PIX Copia-e-Cola + Link Cartão"]
+    D --> E
+    E --> F["Salva Lead Quente no CRM da Empresa"]
+\`\`\``;
   }
 
-  // 5) Se encontrou documentos relevantes na Base de Conhecimento (RAG)!
-  if (ragDocs && ragDocs.length > 0) {
-    const sections = ragDocs
-      .slice(0, 2)
-      .map(d => `#### ${d.title}\n${d.content}`)
-      .join('\n\n---\n\n');
-    return `Com base na nossa **Base de Conhecimento Oficial**, aqui estão as informações encontradas:\n\n${sections}\n\nPosso ajudar com mais algum detalhe ou deseja falar com um especialista?`;
-  }
-
-  // 6) Expressão matemática direta
+  // 5) Cálculo matemático direto
   const mathCandidate = msg.replace(/[^0-9+\-*/().%\s^]/g, '').trim();
-  if (mathCandidate.length >= 3 && /[+\-*/]/.test(mathCandidate) && /\d/.test(mathCandidate) && mathCandidate.length >= msg.length * 0.6) {
+  if (
+    mathCandidate.length >= 3 &&
+    /[+\-*/]/.test(mathCandidate) &&
+    /\d/.test(mathCandidate) &&
+    mathCandidate.length >= msg.length * 0.6
+  ) {
     try {
       const normalized = mathCandidate.replace(/\^/g, '**');
       const result = Function(`"use strict"; return (${normalized});`)();
       if (typeof result === 'number' && Number.isFinite(result)) {
         return `### Cálculo Realizado\n\n$$${mathCandidate} = ${result}$$`;
       }
-    } catch {
-      // ignora se não for expressão válida
-    }
+    } catch {}
   }
 
-  // 7) Scripts de vendas (/vendas)
+  // 6) Scripts de vendas (/vendas)
   if (lower.includes('/vendas') || lower.includes('script de vendas')) {
-    return `### Sequência de Vendas Consultivas (WhatsApp)
+    return `### Script Closer de Alta Conversão — ${db.settings?.companyName}
 
-1. **Abordagem Quebra-Gelo:**
-   > *"Olá, tudo bem? Vi que você demonstrou interesse em automatizar seu atendimento e vendas com IA. Hoje vocês recebem mais contatos pelo site ou pelo WhatsApp?"*
-
-2. **Diagnóstico Rápido:**
-   > *"Perfeito! Muitas empresas perdem até 40% dos leads fora do horário comercial por demora no primeiro contato."*
-
-3. **Apresentação de Valor:**
-   > *"Com nossa plataforma, sua empresa atende **24h em segundos**, consulta seu catálogo oficial de preços e já salva o contato do cliente no CRM automaticamente!"*
-
-4. **Chamada para Ação (CTA):**
-   > *"Temos 7 dias de teste gratuito sem precisar de cartão. Quer que eu libere seu acesso agora para você testar ao vivo?"*`;
+1. **Abertura Consultiva:**
+   > *"Olá! Aqui é ${db.humanProfile?.attendantName || 'Sofia'}, da **${db.settings?.companyName}**. Me conta rapidinho o que você está buscando hoje para eu te indicar a melhor opção do nosso catálogo!"*
+2. **Ancoragem de Valor + Catálogo:**
+   > *"Essa opção é uma das mais procuradas! Hoje ela sai com condição especial no PIX e ${db.humanProfile?.deliveryAndWarranty || 'garantia total'}."*
+3. **Fechamento Direto (CTA):**
+   > *"Prefere que eu já gere o PIX Copia-e-Cola com desconto agora ou te mando o link para parcelar no cartão?"*`;
   }
 
-  // 8) Atendente Humano Virtual Inteligente (Mensagens Específicas, Saudação, Objeções, Agendamento e Vendas!)
+  // 7) Motor Closer Humanizado completo (Catálogo, PIX, Objeções, RAG, Agendamento)
   return generateHumanAttendantReply({
     db,
     userMessage: msg,
     customerName: 'Cliente',
     ragDocs,
-    isFirstInteraction: false
+    isFirstInteraction: false,
+    channel
   });
 }
 
-/**
- * Chamada unificada para todos os provedores de IA
- */
 export async function generateChatCompletion({
+  companyId = null,
   provider,
   model,
   settings,
@@ -359,32 +242,35 @@ export async function generateChatCompletion({
   ragDocs = [],
   flowsMatched = [],
   attachments = [],
-  attachmentsText = ''
+  attachmentsText = '',
+  channel = 'studio'
 }) {
+  const cid = companyId || getActiveCompanyId();
   const activeProvider = provider || settings.activeProvider || 'local';
   const providerCfg = settings.providers?.[activeProvider] || {};
   const activeModel = model || providerCfg.defaultModel || settings.activeModel || 'omnibot-smart-v1';
   const temperature = persona?.temperature ?? settings.temperature ?? 0.7;
 
   const systemContext = buildSystemContext({
+    companyId: cid,
     persona,
     ragDocs,
     flowsMatched,
-    attachmentsText,
-    companyName: settings.companyName
+    attachmentsText
   });
 
   const lastUserMsg = [...messages].reverse().find(m => m.role === 'user')?.content || '';
 
-  // 1. MODO LOCAL INTELIGENTE (Zero API Key)
+  // 1. MODO LOCAL INTELIGENTE
   if (activeProvider === 'local') {
     const text = await generateSmartLocalResponse({
+      companyId: cid,
       userMessage: lastUserMsg,
       ragDocs,
       flowsMatched,
       attachments,
       attachmentsText,
-      persona
+      channel
     });
     return { text, provider: 'local', model: activeModel };
   }
@@ -393,16 +279,19 @@ export async function generateChatCompletion({
   if (activeProvider === 'gemini') {
     const apiKey = providerCfg.apiKey?.trim();
     if (!apiKey) {
-      throw new Error('Chave da API do Google Gemini não configurada. Adicione em Configurações de IA ou mude o provedor para "Local Inteligente".');
+      throw new Error(
+        'Chave da API do Google Gemini não configurada. Adicione em Empresa/IA > Chaves de IA ou use o modo "Local Inteligente".'
+      );
     }
 
     const contents = messages.map((m, idx) => {
       const parts = [{ text: m.content || ' ' }];
-      // Anexa imagens na última mensagem do usuário se houver
       if (idx === messages.length - 1 && m.role === 'user' && attachments?.length) {
         for (const att of attachments) {
           if (att.mimeType?.startsWith('image/') && att.base64Data) {
-            const rawB64 = att.base64Data.includes(',') ? att.base64Data.split(',')[1] : att.base64Data;
+            const rawB64 = att.base64Data.includes(',')
+              ? att.base64Data.split(',')[1]
+              : att.base64Data;
             parts.push({
               inlineData: {
                 mimeType: att.mimeType,
@@ -442,11 +331,11 @@ export async function generateChatCompletion({
     return { text, provider: 'gemini', model: activeModel };
   }
 
-  // 3. OPENAI ou GROQ (Compatível com OpenAI Chat Completions)
+  // 3. OPENAI ou GROQ
   if (activeProvider === 'openai' || activeProvider === 'groq') {
     const apiKey = providerCfg.apiKey?.trim();
     if (!apiKey) {
-      throw new Error(`Chave da API (${activeProvider.toUpperCase()}) não configurada em Configurações de IA.`);
+      throw new Error(`Chave da API (${activeProvider.toUpperCase()}) não configurada em Chaves de IA.`);
     }
     const baseUrl =
       activeProvider === 'groq'
@@ -504,7 +393,7 @@ export async function generateChatCompletion({
   if (activeProvider === 'anthropic') {
     const apiKey = providerCfg.apiKey?.trim();
     if (!apiKey) {
-      throw new Error('Chave da API da Anthropic não configurada em Configurações de IA.');
+      throw new Error('Chave da API da Anthropic não configurada em Chaves de IA.');
     }
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -532,7 +421,7 @@ export async function generateChatCompletion({
     return { text, provider: 'anthropic', model: activeModel };
   }
 
-  // 5. OLLAMA LOCAL (100% Offline)
+  // 5. OLLAMA LOCAL
   if (activeProvider === 'ollama') {
     const baseUrl = (providerCfg.baseUrl || 'http://localhost:11434').replace(/\/$/, '');
     const ollamaMsgs = [
@@ -554,7 +443,7 @@ export async function generateChatCompletion({
           options: { temperature }
         })
       });
-    } catch (err) {
+    } catch {
       throw new Error(
         `Não foi possível conectar ao Ollama em ${baseUrl}. Verifique se o aplicativo Ollama está aberto (ollama serve).`
       );

@@ -339,28 +339,59 @@
   ],
   "inbox": [
     {
-      "id": "waqr-demo-1",
-      "channel": "whatsapp",
-      "customerName": "Roberto Almeida",
-      "customerContact": "+55 (21) 98765-1122",
-      "sentiment": "hot",
-      "sentimentLabel": " Alta Intenção de Compra",
+      "id": "auto-instagram-1796134128350",
+      "channel": "instagram",
+      "customerName": "@pedro.oficial",
+      "customerContact": "",
       "status": "bot",
-      "unread": 0,
-      "updatedAt": "2026-12-01T10:50:03.378Z",
+      "unread": 1,
+      "updatedAt": "2026-12-01T14:08:48.352Z",
       "messages": [
         {
-          "id": "im-wa-1",
+          "id": "im-1796134128352-c",
           "sender": "customer",
-          "text": "Boa noite! Quero contratar o Plano Pro pelo WhatsApp, funciona 24h?",
-          "createdAt": "2026-12-01T10:50:03.378Z"
+          "text": "Oi no Direct! Vocês têm garantia de quantos dias?",
+          "sentiment": "positive",
+          "createdAt": "2026-12-01T14:08:48.352Z"
         },
         {
-          "id": "im-wa-2",
+          "id": "im-1796134128356-b",
           "sender": "bot",
-          "text": "Boa noite, Roberto! Sim, funciona 24 horas por dia no automático! O Plano Pro sai por R$ 247/mês com 7 dias grátis. Quer que eu gere seu PIX ou libere o teste?",
-          "createdAt": "2026-12-01T10:50:03.378Z"
+          "text": "Pode ficar 100% seguro(a), pedro.oficial! Na **Sua Empresa Tech** você tem garantia incondicional de 7 dias e suporte direto comigo (Sofia)!",
+          "createdAt": "2026-12-01T14:08:48.356Z"
         }
+      ],
+      "sentiment": "positive",
+      "sentimentLabel": "Normal / Consultivo"
+    },
+    {
+      "id": "multi-instagram-8287",
+      "channel": "instagram",
+      "customerName": "@camila.store",
+      "customerContact": "",
+      "status": "bot",
+      "unread": 1,
+      "updatedAt": "2026-12-01T14:06:38.290Z",
+      "messages": [
+        {
+          "id": "im-1796133998290-c",
+          "sender": "customer",
+          "text": "EU QUERO receber a oferta no Direct!",
+          "sentiment": "hot",
+          "createdAt": "2026-12-01T14:06:38.290Z"
+        },
+        {
+          "id": "im-1796133998292-mc",
+          "sender": "bot",
+          "text": "Oi, camila.store! Aqui é Sofia da **Sua Empresa Tech**! Vi seu interesse e separei nossa condição VIP!\n\nEscolha uma opção abaixo digitando o assunto:\n\n1️⃣ Ver Planos e Preços\n2️⃣ Quero Pagar no PIX c/ Desconto\n3️⃣ Agendar Horário",
+          "publicCommentReply": "Acabei de te chamar no Direct com o link exclusivo, camila.store! ",
+          "createdAt": "2026-12-01T14:06:38.292Z"
+        }
+      ],
+      "sentiment": "hot",
+      "sentimentLabel": "Alta Intenção de Compra",
+      "tags": [
+        "Lead_Quente_ManyChat"
       ]
     },
     {
@@ -417,7 +448,7 @@
       "customerName": "Mariana Costa",
       "customerContact": "mariana@empresaexemplo.com.br",
       "status": "bot",
-      "unread": 1,
+      "unread": 0,
       "updatedAt": "2026-12-01T10:50:03.378Z",
       "messages": [
         {
@@ -595,7 +626,7 @@
         "link"
       ],
       "publicCommentReply": "Acabei de te chamar no Direct com o link exclusivo, {{cliente}}! ",
-      "runsCount": 18,
+      "runsCount": 19,
       "steps": [
         {
           "id": "st-1",
@@ -720,11 +751,11 @@
     }
   },
   "analytics": {
-    "totalMessages": 14,
-    "ragHits": 6,
+    "totalMessages": 19,
+    "ragHits": 8,
     "tokensEstimated": 3420,
     "byProvider": {
-      "local": 14,
+      "local": 18,
       "gemini": 0,
       "openai": 0,
       "groq": 0,
@@ -734,13 +765,53 @@
     "byChannel": {
       "studio": 11,
       "widget": 3,
-      "whatsapp": 0,
-      "instagram": 0,
+      "whatsapp": 3,
+      "instagram": 2,
       "telegram": 0,
       "discord": 0
     }
   },
   "botLogs": [
+    {
+      "id": "log-1796134128356-jqod",
+      "channel": "instagram",
+      "customerName": "@pedro.oficial",
+      "incomingText": "Oi no Direct! Vocês têm garantia de quantos dias?",
+      "botReply": "Pode ficar 100% seguro(a), pedro.oficial! Na **Sua Empresa Tech** você tem garantia incondicional de 7 dias e suporte direto comigo (Sofia)!",
+      "createdAt": "2026-12-01T14:08:48.356Z"
+    },
+    {
+      "id": "log-1796133998292-aahb",
+      "channel": "instagram",
+      "customerName": "@camila.store",
+      "incomingText": "EU QUERO receber a oferta no Direct!",
+      "botReply": "Oi, camila.store! Aqui é Sofia da **Sua Empresa Tech**! Vi seu interesse e separei nossa condição VIP!\n\nEscolha uma opção abaixo digitando o assunto:\n\n1️⃣ Ver Planos e Preços\n2️⃣ Quero Pagar no PIX c/ Desconto\n3️⃣ Agenda",
+      "createdAt": "2026-12-01T14:06:38.292Z"
+    },
+    {
+      "id": "log-1796129670470-538x",
+      "channel": "whatsapp",
+      "customerName": "Dudu Gama",
+      "incomingText": "Oi",
+      "botReply": "Bom dia, Dudu! Seja muito bem-vindo(a) à **Sua Empresa Tech**! Aqui é Sofia, como posso ajudar você hoje?",
+      "createdAt": "2026-12-01T12:54:30.470Z"
+    },
+    {
+      "id": "log-1796129670166-5pns",
+      "channel": "whatsapp",
+      "customerName": "Dudu Gama",
+      "incomingText": "Bom dia",
+      "botReply": "Bom dia, Dudu! Seja muito bem-vindo(a) à **Sua Empresa Tech**! Aqui é Sofia, como posso ajudar você hoje?",
+      "createdAt": "2026-12-01T12:54:30.166Z"
+    },
+    {
+      "id": "log-1796129667877-cwmt",
+      "channel": "whatsapp",
+      "customerName": "Dudu Gama",
+      "incomingText": "Oi",
+      "botReply": "Bom dia, Dudu! Seja muito bem-vindo(a) à **Sua Empresa Tech**! Aqui é Sofia, como posso ajudar você hoje?",
+      "createdAt": "2026-12-01T12:54:27.877Z"
+    },
     {
       "id": "log-init-1",
       "channel": "widget",
@@ -749,5 +820,10 @@
       "botReply": "Nosso Plano Pro (R$ 247/mês) inclui WhatsApp, Instagram, Telegram e Widget!",
       "createdAt": "2026-12-01T10:50:03.378Z"
     }
+  ],
+  "companyId": "comp-main",
+  "categories": [
+    "Assinaturas",
+    "Enterprise"
   ]
 }

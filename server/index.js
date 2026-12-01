@@ -3,17 +3,29 @@ import cors from 'cors';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { getDb, saveDb, resetDb } from './db.js';
+import {
+  getDb,
+  saveDb,
+  resetDb,
+  getActiveCompanyId,
+  setActiveCompanyId,
+  listCompanies,
+  createCompany,
+  deleteCompany
+} from './db.js';
+import { COMPANY_NICHE_TEMPLATES } from './companyTemplates.js';
 import { searchKnowledgeBase, extractFileContent } from './ragEngine.js';
 import { generateChatCompletion } from './aiProviders.js';
 import {
   handleIncomingChannelMessage,
   dispatchOperatorReplyToExternalChannel,
   syncTelegramBot,
+  syncAllTelegramBots,
   getTelegramStatus
 } from './channels.js';
 import {
   getWhatsAppQrState,
+  getAllWhatsAppQrStates,
   startWhatsAppQrSession,
   logoutWhatsAppQrSession,
   sendWhatsAppQrMessage,
@@ -37,16 +49,87 @@ const PORT = process.env.PORT || 3001;
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
+function buildBootstrapPayload(companyId = null) {
+  const cid = companyId || getActiveCompanyId();
+  const db = getDb(cid);
+  return {
+    ...db,
+    activeCompanyId: cid,
+    companies: listCompanies(),
+    whatsappStates: getAllWhatsAppQrStates(),
+    companyTemplates: COMPANY_NICHE_TEMPLATES,
+    telegramStatus: getTelegramStatus(cid),
+    whatsappQrState: getWhatsAppQrState(cid)
+  };
+}
+
 // ============================================================================
-// 1. BOOTSTRAP & SETTINGS
+// 1. BOOTSTRAP, MULTI-EMPRESAS & SETTINGS
 // ============================================================================
 app.get('/api/bootstrap', (req, res) => {
-  const db = getDb();
+  res.json(buildBootstrapPayload());
+});
+
+app.get('/api/companies', (req, res) => {
   res.json({
-    ...db,
-    telegramStatus: getTelegramStatus(),
-    whatsappQrState: getWhatsAppQrState()
+    activeCompanyId: getActiveCompanyId(),
+    companies: listCompanies(),
+    whatsappStates: getAllWhatsAppQrStates(),
+    companyTemplates: COMPANY_NICHE_TEMPLATES
   });
+});
+
+app.post('/api/companies', (req, res) => {
+  try {
+    const createdDb = createCompany(req.body || {});
+    res.json({
+      ok: true,
+      companyId: createdDb.companyId,
+      bootstrap: buildBootstrapPayload(createdDb.companyId)
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/companies/select', (req, res) => {
+  try {
+    const nextId = setActiveCompanyId(req.body?.companyId);
+    res.json({
+      ok: true,
+      activeCompanyId: nextId,
+      bootstrap: buildBootstrapPayload(nextId)
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post('/api/companies/:id/toggle', async (req, res) => {
+  try {
+    const { enabled = true } = req.body || {};
+    await toggleBotsState({ target: 'all', enabled, companyId: req.params.id });
+    res.json({
+      ok: true,
+      bootstrap: buildBootstrapPayload()
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.delete('/api/companies/:id', async (req, res) => {
+  try {
+    await logoutWhatsAppQrSession(req.params.id).catch(() => {});
+    const nextActiveId = deleteCompany(req.params.id);
+    res.json({
+      ok: true,
+      activeCompanyId: nextActiveId,
+      bootstrap: buildBootstrapPayload(nextActiveId)
+    });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
 });
 
 app.put('/api/settings', (req, res) => {
@@ -428,7 +511,12 @@ app.delete('/api/flows/:id', (req, res) => {
 // ============================================================================
 app.get('/api/inbox', (req, res) => {
   const db = getDb();
-  res.json({ inbox: db.inbox, leads: db.leads });
+  res.json({
+    inbox: db.inbox,
+    leads: db.leads,
+    whatsappQrState: getWhatsAppQrState(),
+    whatsappStates: getAllWhatsAppQrStates()
+  });
 });
 
 app.post('/api/inbox/:id/reply', async (req, res) => {
@@ -488,9 +576,10 @@ app.delete('/api/leads/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// Configurações e endpoints públicos do Widget Embarcável
+// Configurações e endpoints públicos do Widget Embarcável (suporta ?companyId=...)
 app.get('/api/widget/config', (req, res) => {
-  res.json(getDb().widget);
+  const cid = req.query.companyId || null;
+  res.json(getDb(cid).widget);
 });
 
 app.put('/api/widget/config', (req, res) => {
@@ -501,8 +590,9 @@ app.put('/api/widget/config', (req, res) => {
 });
 
 app.post('/api/widget/message', async (req, res) => {
-  const { sessionId, customerName, customerContact, text, channel = 'widget' } = req.body;
+  const { sessionId, customerName, customerContact, text, channel = 'widget', companyId = null } = req.body;
   const result = await handleIncomingChannelMessage({
+    companyId: companyId || req.query.companyId || null,
     channel,
     externalSessionId: sessionId || `wid-${Date.now()}`,
     customerName: customerName || 'Visitante do Site',
@@ -513,7 +603,8 @@ app.post('/api/widget/message', async (req, res) => {
 });
 
 app.get('/api/widget/poll/:sessionId', (req, res) => {
-  const thread = getDb().inbox.find(t => t.id === req.params.sessionId);
+  const cid = req.query.companyId || null;
+  const thread = getDb(cid).inbox.find(t => t.id === req.params.sessionId);
   res.json({ thread: thread || null });
 });
 
@@ -534,8 +625,13 @@ app.post('/api/whatsapp-qr/connect', async (req, res) => {
 });
 
 app.post('/api/whatsapp-qr/logout', async (req, res) => {
-  const state = await logoutWhatsAppQrSession();
-  res.json({ state });
+  const clearChats = req.body?.clearChats !== false;
+  const state = await logoutWhatsAppQrSession(null, { clearChats });
+  res.json({
+    ok: true,
+    state,
+    bootstrap: buildBootstrapPayload()
+  });
 });
 
 app.put('/api/whatsapp-qr/config', (req, res) => {
@@ -751,8 +847,15 @@ app.post('/api/webhooks/whatsapp', async (req, res) => {
 
 // API Pública REST para desenvolvedores conectarem qualquer sistema externo
 app.post('/api/v1/external/chat', async (req, res) => {
-  const { sessionId = 'api-default', channel = 'api', userName = 'API User', message = '' } = req.body;
+  const {
+    companyId = null,
+    sessionId = 'api-default',
+    channel = 'api',
+    userName = 'API User',
+    message = ''
+  } = req.body;
   const result = await handleIncomingChannelMessage({
+    companyId: companyId || req.query.companyId || null,
     channel,
     externalSessionId: `ext-${sessionId}`,
     customerName: userName,
@@ -761,6 +864,7 @@ app.post('/api/v1/external/chat', async (req, res) => {
   res.json({
     ok: true,
     reply: result.replyText,
+    productImageUrl: result.productImageUrl || '',
     status: result.status,
     sessionId: `ext-${sessionId}`
   });
@@ -778,18 +882,38 @@ app.post('/api/admin/reset', (req, res) => {
 });
 
 // ============================================================================
-// 7B. CATÁLOGO DE PRODUTOS, GERADOR PIX OFICIAL, CAMPANHAS & MEMÓRIA DA IA
+// 7B. CATÁLOGO POR CATEGORIAS, GERADOR PIX OFICIAL, CAMPANHAS & MEMÓRIA DA IA
 // ============================================================================
+app.put('/api/catalog/categories', (req, res) => {
+  const db = getDb();
+  const list = Array.isArray(req.body.categories)
+    ? req.body.categories.map(c => String(c || '').trim()).filter(Boolean)
+    : [];
+  db.categories = Array.from(new Set(list));
+  saveDb();
+  res.json({ categories: db.categories });
+});
+
 app.post('/api/catalog', (req, res) => {
   const db = getDb();
+  const categoryClean = String(req.body.category || 'Geral').trim() || 'Geral';
   const item = {
     id: req.body.id || `prd-${Date.now()}`,
     name: req.body.name || 'Novo Produto',
-    category: req.body.category || 'Geral',
+    category: categoryClean,
+    itemType: req.body.itemType === 'service' ? 'service' : 'product',
     price: Number(req.body.price ?? 0),
+    promoPrice: Number(req.body.promoPrice ?? 0),
+    stock: req.body.stock !== undefined ? String(req.body.stock) : 'Disponível',
+    imageUrl: req.body.imageUrl ? String(req.body.imageUrl).trim() : '',
+    checkoutUrl: req.body.checkoutUrl ? String(req.body.checkoutUrl).trim() : '',
     active: req.body.active !== false,
     description: req.body.description || ''
   };
+  if (!Array.isArray(db.categories)) db.categories = [];
+  if (!db.categories.includes(categoryClean)) {
+    db.categories.push(categoryClean);
+  }
   const idx = db.catalog.findIndex(p => p.id === item.id);
   if (idx >= 0) db.catalog[idx] = item;
   else db.catalog.unshift(item);
@@ -989,8 +1113,8 @@ if (fs.existsSync(distDir)) {
 }
 
 app.listen(PORT, () => {
-  console.log(`\n OmniBot Studio Backend rodando em http://localhost:${PORT}`);
-  syncTelegramBot().catch(() => {});
+  console.log(`\n OmniBot Studio Multi-Empresas rodando em http://localhost:${PORT}`);
+  syncAllTelegramBots();
   autoResumeWhatsAppIfSaved();
   startCampaignScheduler();
 });

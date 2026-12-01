@@ -1,14 +1,20 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { COMPANY_NICHE_TEMPLATES } from './companyTemplates.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DATA_DIR = path.join(__dirname, '..', 'data');
+const COMPANIES_DIR = path.join(DATA_DIR, 'companies');
+const REGISTRY_PATH = path.join(DATA_DIR, 'companies-registry.json');
 const DB_PATH = path.join(DATA_DIR, 'omnibot-db.json');
 
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+if (!fs.existsSync(COMPANIES_DIR)) {
+  fs.mkdirSync(COMPANIES_DIR, { recursive: true });
 }
 
 const nowISO = () => new Date().toISOString();
@@ -511,6 +517,10 @@ Como posso ajudar você hoje? Digite **`/`** no campo de mensagem para abrir os 
       name: 'Plano Starter Mensal',
       category: 'Assinaturas',
       price: 97.0,
+      promoPrice: 87.0,
+      stock: 'Disponível',
+      imageUrl: '',
+      checkoutUrl: '',
       active: true,
       description: 'Até 2.000 mensagens/mês + Widget Web + Base RAG com 20 documentos.'
     },
@@ -519,6 +529,10 @@ Como posso ajudar você hoje? Digite **`/`** no campo de mensagem para abrir os 
       name: 'Plano Pro Omnichannel (Mais Vendido)',
       category: 'Assinaturas',
       price: 247.0,
+      promoPrice: 197.0,
+      stock: 'Últimas vagas com bônus!',
+      imageUrl: '',
+      checkoutUrl: '',
       active: true,
       description: 'WhatsApp + Instagram + Telegram + Widget + CRM de Leads + 15.000 msgs/mês.'
     },
@@ -527,6 +541,10 @@ Como posso ajudar você hoje? Digite **`/`** no campo de mensagem para abrir os 
       name: 'Plano Enterprise + Implantação VIP',
       category: 'Enterprise',
       price: 597.0,
+      promoPrice: 497.0,
+      stock: 'Disponível',
+      imageUrl: '',
+      checkoutUrl: '',
       active: true,
       description: 'Mensagens ilimitadas, API dedicada, SLA 99,9% e consultoria exclusiva.'
     }
@@ -769,76 +787,367 @@ Como posso ajudar você hoje? Digite **`/`** no campo de mensagem para abrir os 
   ]
 };
 
-let dbCache = null;
+const dbCacheMap = new Map();
+let registryCache = null;
 
-export function getDb() {
-  if (dbCache) return dbCache;
-  if (fs.existsSync(DB_PATH)) {
+function sanitizeCompanyId(id = '') {
+  return String(id || '').replace(/[^a-zA-Z0-9_-]/g, '') || 'comp-main';
+}
+
+function getCompanyFilePath(companyId) {
+  const cleanId = sanitizeCompanyId(companyId);
+  if (cleanId === 'comp-main') return DB_PATH;
+  return path.join(COMPANIES_DIR, `${cleanId}.json`);
+}
+
+function hydrateCompanyDb(parsed = {}) {
+  const base = structuredClone(DEFAULT_DB);
+  return {
+    ...base,
+    ...parsed,
+    settings: {
+      ...base.settings,
+      ...(parsed.settings || {}),
+      providers: {
+        ...base.settings.providers,
+        ...(parsed.settings?.providers || {})
+      }
+    },
+    widget: { ...base.widget, ...(parsed.widget || {}) },
+    channels: {
+      ...base.channels,
+      ...(parsed.channels || {}),
+      whatsappQr: { ...base.channels.whatsappQr, ...(parsed.channels?.whatsappQr || {}) },
+      instagram: { ...base.channels.instagram, ...(parsed.channels?.instagram || {}) },
+      telegram: { ...base.channels.telegram, ...(parsed.channels?.telegram || {}) },
+      whatsapp: { ...base.channels.whatsapp, ...(parsed.channels?.whatsapp || {}) },
+      discord: { ...base.channels.discord, ...(parsed.channels?.discord || {}) }
+    },
+    analytics: {
+      ...base.analytics,
+      ...(parsed.analytics || {}),
+      byChannel: { ...base.analytics.byChannel, ...(parsed.analytics?.byChannel || {}) }
+    },
+    pixConfig: { ...base.pixConfig, ...(parsed.pixConfig || {}) },
+    categories: Array.isArray(parsed.categories)
+      ? parsed.categories
+      : Array.from(new Set((parsed.catalog ?? base.catalog).map(p => p.category || 'Geral'))),
+    catalog: parsed.catalog ?? base.catalog,
+    campaigns: parsed.campaigns ?? base.campaigns,
+    memories: parsed.memories ?? base.memories,
+    humanProfile: {
+      ...base.humanProfile,
+      ...(parsed.humanProfile || {}),
+      objectionScripts: {
+        ...base.humanProfile.objectionScripts,
+        ...(parsed.humanProfile?.objectionScripts || {})
+      }
+    },
+    specificMessages: parsed.specificMessages ?? base.specificMessages,
+    appointments: parsed.appointments ?? base.appointments,
+    manychatFlows: parsed.manychatFlows ?? base.manychatFlows,
+    botLogs: parsed.botLogs ?? base.botLogs
+  };
+}
+
+function saveRegistry() {
+  if (!registryCache) return;
+  const tmp = REGISTRY_PATH + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(registryCache, null, 2), 'utf-8');
+  fs.renameSync(tmp, REGISTRY_PATH);
+}
+
+export function getRegistry() {
+  if (registryCache) return registryCache;
+
+  if (fs.existsSync(REGISTRY_PATH)) {
     try {
-      const raw = fs.readFileSync(DB_PATH, 'utf-8');
-      const parsed = JSON.parse(raw);
-      dbCache = {
-        ...DEFAULT_DB,
-        ...parsed,
-        settings: {
-          ...DEFAULT_DB.settings,
-          ...(parsed.settings || {}),
-          providers: {
-            ...DEFAULT_DB.settings.providers,
-            ...(parsed.settings?.providers || {})
-          }
-        },
-        widget: { ...DEFAULT_DB.widget, ...(parsed.widget || {}) },
-        channels: {
-          ...DEFAULT_DB.channels,
-          ...(parsed.channels || {}),
-          whatsappQr: { ...DEFAULT_DB.channels.whatsappQr, ...(parsed.channels?.whatsappQr || {}) },
-          instagram: { ...DEFAULT_DB.channels.instagram, ...(parsed.channels?.instagram || {}) },
-          telegram: { ...DEFAULT_DB.channels.telegram, ...(parsed.channels?.telegram || {}) },
-          whatsapp: { ...DEFAULT_DB.channels.whatsapp, ...(parsed.channels?.whatsapp || {}) },
-          discord: { ...DEFAULT_DB.channels.discord, ...(parsed.channels?.discord || {}) }
-        },
-        analytics: {
-          ...DEFAULT_DB.analytics,
-          ...(parsed.analytics || {}),
-          byChannel: { ...DEFAULT_DB.analytics.byChannel, ...(parsed.analytics?.byChannel || {}) }
-        },
-        pixConfig: { ...DEFAULT_DB.pixConfig, ...(parsed.pixConfig || {}) },
-        catalog: parsed.catalog || DEFAULT_DB.catalog,
-        campaigns: parsed.campaigns || DEFAULT_DB.campaigns,
-        memories: parsed.memories || DEFAULT_DB.memories,
-        humanProfile: {
-          ...DEFAULT_DB.humanProfile,
-          ...(parsed.humanProfile || {}),
-          objectionScripts: {
-            ...DEFAULT_DB.humanProfile.objectionScripts,
-            ...(parsed.humanProfile?.objectionScripts || {})
-          }
-        },
-        specificMessages: parsed.specificMessages || DEFAULT_DB.specificMessages,
-        appointments: parsed.appointments || DEFAULT_DB.appointments,
-        manychatFlows: parsed.manychatFlows || DEFAULT_DB.manychatFlows,
-        botLogs: parsed.botLogs || DEFAULT_DB.botLogs
-      };
-      return dbCache;
+      const parsed = JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf-8'));
+      if (parsed && Array.isArray(parsed.companies) && parsed.companies.length > 0) {
+        registryCache = parsed;
+        return registryCache;
+      }
     } catch (err) {
-      console.error('Erro ao ler banco JSON, usando padrão:', err.message);
+      console.error('Aviso ao ler companies-registry.json:', err.message);
     }
   }
-  dbCache = structuredClone(DEFAULT_DB);
-  saveDb();
-  return dbCache;
+
+  // Inicializa registro com a empresa principal existente em omnibot-db.json
+  let mainName = DEFAULT_DB.settings.companyName;
+  let mainNiche = DEFAULT_DB.humanProfile.businessNiche;
+  if (fs.existsSync(DB_PATH)) {
+    try {
+      const rawMain = JSON.parse(fs.readFileSync(DB_PATH, 'utf-8'));
+      mainName = rawMain?.settings?.companyName || mainName;
+      mainNiche = rawMain?.humanProfile?.businessNiche || mainNiche;
+    } catch {}
+  }
+
+  registryCache = {
+    activeCompanyId: 'comp-main',
+    companies: [
+      {
+        id: 'comp-main',
+        name: mainName,
+        niche: mainNiche,
+        color: '#10b981',
+        createdAt: nowISO()
+      }
+    ]
+  };
+  saveRegistry();
+  return registryCache;
 }
 
-export function saveDb() {
-  if (!dbCache) return;
-  const tmpPath = DB_PATH + '.tmp';
-  fs.writeFileSync(tmpPath, JSON.stringify(dbCache, null, 2), 'utf-8');
-  fs.renameSync(tmpPath, DB_PATH);
+export function getActiveCompanyId() {
+  const reg = getRegistry();
+  const exists = reg.companies.some(c => c.id === reg.activeCompanyId);
+  if (!exists && reg.companies.length > 0) {
+    reg.activeCompanyId = reg.companies[0].id;
+    saveRegistry();
+  }
+  return reg.activeCompanyId || 'comp-main';
 }
 
-export function resetDb(newData = null) {
-  dbCache = newData ? newData : structuredClone(DEFAULT_DB);
-  saveDb();
-  return dbCache;
+export function setActiveCompanyId(companyId) {
+  const reg = getRegistry();
+  const target = reg.companies.find(c => c.id === companyId);
+  if (!target) {
+    throw new Error('Empresa não encontrada.');
+  }
+  reg.activeCompanyId = target.id;
+  saveRegistry();
+  return target.id;
+}
+
+export function getDb(companyId = null) {
+  const targetId = sanitizeCompanyId(companyId || getActiveCompanyId());
+  if (dbCacheMap.has(targetId)) {
+    return dbCacheMap.get(targetId);
+  }
+
+  const filePath = getCompanyFilePath(targetId);
+  if (fs.existsSync(filePath)) {
+    try {
+      const raw = fs.readFileSync(filePath, 'utf-8');
+      const hydrated = hydrateCompanyDb(JSON.parse(raw));
+      hydrated.companyId = targetId;
+      dbCacheMap.set(targetId, hydrated);
+      return hydrated;
+    } catch (err) {
+      console.error(`Erro ao ler banco da empresa ${targetId}, usando padrão:`, err.message);
+    }
+  }
+
+  const fresh = structuredClone(DEFAULT_DB);
+  fresh.companyId = targetId;
+  dbCacheMap.set(targetId, fresh);
+  saveDb(targetId);
+  return fresh;
+}
+
+export function saveDb(companyId = null) {
+  const targetId = sanitizeCompanyId(companyId || getActiveCompanyId());
+  const db = dbCacheMap.get(targetId);
+  if (!db) return;
+
+  const filePath = getCompanyFilePath(targetId);
+  const tmpPath = filePath + '.tmp';
+  fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf-8');
+  fs.renameSync(tmpPath, filePath);
+
+  // Mantém metadados sincronizados no registro global de empresas
+  const reg = getRegistry();
+  const entry = reg.companies.find(c => c.id === targetId);
+  if (entry) {
+    entry.name = db.settings?.companyName || entry.name;
+    entry.niche = db.humanProfile?.businessNiche || entry.niche;
+    saveRegistry();
+  }
+}
+
+export function resetDb(newData = null, companyId = null) {
+  const targetId = sanitizeCompanyId(companyId || getActiveCompanyId());
+  const next = newData ? hydrateCompanyDb(newData) : structuredClone(DEFAULT_DB);
+  next.companyId = targetId;
+  dbCacheMap.set(targetId, next);
+  saveDb(targetId);
+  return next;
+}
+
+export function listCompanies() {
+  const reg = getRegistry();
+  return reg.companies.map(entry => {
+    const cdb = getDb(entry.id);
+    return {
+      id: entry.id,
+      name: cdb.settings?.companyName || entry.name,
+      niche: cdb.humanProfile?.businessNiche || entry.niche || 'Geral',
+      attendantName: cdb.humanProfile?.attendantName || 'Sofia',
+      tone: cdb.humanProfile?.tone || 'closer',
+      color: entry.color || '#10b981',
+      autoReply: cdb.settings?.globalAutoReply !== false,
+      activeProvider: cdb.settings?.activeProvider || 'local',
+      pixKey: cdb.pixConfig?.pixKey || '',
+      productsCount: (cdb.catalog || []).filter(p => p.active !== false).length,
+      leadsCount: (cdb.leads || []).length,
+      inboxCount: (cdb.inbox || []).length,
+      unreadCount: (cdb.inbox || []).reduce((acc, t) => acc + (t.unread || 0), 0),
+      createdAt: entry.createdAt
+    };
+  });
+}
+
+export function createCompany({
+  name = 'Nova Empresa',
+  templateId = 'loja',
+  attendantName = '',
+  businessNiche = '',
+  pixKey = '',
+  merchantCity = 'SAO PAULO',
+  color = '',
+  switchActive = true
+} = {}) {
+  const reg = getRegistry();
+  const id = `comp-${Date.now()}`;
+  const tpl = COMPANY_NICHE_TEMPLATES[templateId] || COMPANY_NICHE_TEMPLATES.loja;
+  const cleanName = String(name || 'Nova Empresa').trim() || 'Nova Empresa';
+  const att = String(attendantName || tpl.attendantName || 'Sofia').trim();
+  const niche = String(businessNiche || tpl.businessNiche || 'Comércio & Serviços').trim();
+
+  const fresh = structuredClone(DEFAULT_DB);
+  fresh.companyId = id;
+
+  // Herda chaves de API da empresa principal (se já configuradas) para facilitar uso imediato
+  const mainDb = getDb('comp-main');
+  if (mainDb?.settings?.providers) {
+    fresh.settings.providers = structuredClone(mainDb.settings.providers);
+    fresh.settings.activeProvider = mainDb.settings.activeProvider || 'local';
+    fresh.settings.activeModel = mainDb.settings.activeModel || 'omnibot-smart-v1';
+  }
+
+  fresh.settings.companyName = cleanName;
+  fresh.settings.botName = `${att} • ${cleanName}`;
+  fresh.settings.globalAutoReply = true;
+
+  fresh.pixConfig = {
+    pixKey: String(pixKey || '').trim() || 'financeiro@suaempresa.com.br',
+    merchantName: cleanName.slice(0, 25).toUpperCase(),
+    merchantCity: String(merchantCity || 'SAO PAULO').trim().slice(0, 15).toUpperCase()
+  };
+
+  fresh.humanProfile = {
+    ...fresh.humanProfile,
+    replaceHumanMode: true,
+    attendantName: att,
+    attendantRole: tpl.attendantRole || 'Consultora de Vendas',
+    businessNiche: niche,
+    tone: tpl.tone || 'closer',
+    paymentMethods: tpl.paymentMethods || fresh.humanProfile.paymentMethods,
+    deliveryAndWarranty: tpl.deliveryAndWarranty || fresh.humanProfile.deliveryAndWarranty,
+    maxDiscountPercent: tpl.maxDiscountPercent ?? 10,
+    welcomeMessage: tpl.welcomeMessage || fresh.humanProfile.welcomeMessage
+  };
+
+  fresh.categories = Array.isArray(tpl.categories)
+    ? [...tpl.categories]
+    : ['Destaques', 'Produtos', 'Serviços'];
+
+  fresh.catalog = structuredClone(tpl.catalog || []).map((item, idx) => ({
+    ...item,
+    id: `prd-${Date.now()}-${idx}`
+  }));
+
+  fresh.specificMessages = structuredClone(tpl.specificMessages || []).map((sm, idx) => ({
+    ...sm,
+    id: `spc-${Date.now()}-${idx}`
+  }));
+
+  fresh.widget = {
+    ...fresh.widget,
+    primaryColor: color || tpl.color || '#10b981',
+    title: `${cleanName} • Atendimento`,
+    welcomeMessage: `Olá! Bem-vindo(a) à ${cleanName}! Aqui é ${att}, como posso ajudar você hoje?`
+  };
+
+  // Canais, conversas e CRM limpos e isolados para a nova empresa
+  fresh.channels.telegram.botToken = '';
+  fresh.channels.telegram.botUsername = '';
+  fresh.channels.instagram.accessToken = '';
+  fresh.channels.instagram.username = `@${cleanName.toLowerCase().replace(/[^a-z0-9]/g, '') || 'empresa'}`;
+  fresh.channels.whatsapp.accessToken = '';
+  fresh.channels.discord.webhookUrl = '';
+
+  fresh.inbox = [];
+  fresh.leads = [];
+  fresh.appointments = [];
+  fresh.campaigns = [];
+  fresh.botLogs = [];
+  fresh.conversations = [
+    {
+      id: `conv-${Date.now()}`,
+      title: `Boas-vindas — ${cleanName}`,
+      folderId: 'fld-sales',
+      pinned: true,
+      personaId: 'sales-closer',
+      provider: fresh.settings.activeProvider,
+      model: fresh.settings.activeModel,
+      createdAt: nowISO(),
+      updatedAt: nowISO(),
+      messages: [
+        {
+          id: `msg-${Date.now()}-init`,
+          role: 'assistant',
+          content: `### Empresa **${cleanName}** configurada com sucesso!\n\n- **Nicho:** ${niche}\n- **Atendente Closer:** ${att}\n- **Itens no Catálogo:** ${fresh.catalog.length}\n\nVocê já pode personalizar seus produtos em **Vendas & PIX**, conectar um **WhatsApp QR exclusivo** para esta empresa e testar a conversão aqui mesmo!`,
+          provider: 'local',
+          model: 'omnibot-smart-v1',
+          createdAt: nowISO()
+        }
+      ]
+    }
+  ];
+
+  reg.companies.push({
+    id,
+    name: cleanName,
+    niche,
+    color: color || tpl.color || '#10b981',
+    createdAt: nowISO()
+  });
+
+  if (switchActive) {
+    reg.activeCompanyId = id;
+  }
+  saveRegistry();
+
+  dbCacheMap.set(id, fresh);
+  saveDb(id);
+  return fresh;
+}
+
+export function deleteCompany(companyId) {
+  const reg = getRegistry();
+  const cleanId = sanitizeCompanyId(companyId);
+  if (reg.companies.length <= 1) {
+    throw new Error('É necessário manter pelo menos 1 empresa cadastrada no sistema.');
+  }
+  const idx = reg.companies.findIndex(c => c.id === cleanId);
+  if (idx === -1) {
+    throw new Error('Empresa não encontrada.');
+  }
+
+  reg.companies.splice(idx, 1);
+  if (reg.activeCompanyId === cleanId) {
+    reg.activeCompanyId = reg.companies[0].id;
+  }
+  saveRegistry();
+
+  dbCacheMap.delete(cleanId);
+  const filePath = getCompanyFilePath(cleanId);
+  if (cleanId !== 'comp-main' && fs.existsSync(filePath)) {
+    try {
+      fs.unlinkSync(filePath);
+    } catch {}
+  }
+  return reg.activeCompanyId;
 }
