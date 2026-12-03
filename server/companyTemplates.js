@@ -188,6 +188,338 @@ export const COMPANY_NICHE_TEMPLATES = {
     ]
   },
 
+  clinica: {
+    id: 'clinica',
+    label: 'Clínica Médica, Odonto ou Psicologia',
+    description: 'Marcação automática de consultas, retornos e exames com agenda por doutor(a) e lembretes.',
+    color: '#0ea5e9',
+    businessNiche: 'Saúde, Clínica Médica & Odontológica',
+    attendantName: 'Helena',
+    attendantRole: 'Recepcionista & Agendamento Clínico',
+    tone: 'friendly',
+    paymentMethods: 'PIX, Cartão de Crédito/Débito e Reembolso de Convênios',
+    deliveryAndWarranty: 'Consultório climatizado, atendimento pontual com hora marcada e retorno incluso!',
+    maxDiscountPercent: 10,
+    welcomeMessage:
+      '{{saudacao}}, {{cliente}}! Bem-vindo(a) à **{{empresa}}**! Aqui é {{atendente}}. Você gostaria de **marcar uma consulta / avaliação** ou ver nossos **procedimentos e valores**?',
+    bookingConfig: {
+      enabled: true,
+      bookingLabel: 'Consulta / Avaliação',
+      slotDurationMinutes: 45,
+      workDays: [1, 2, 3, 4, 5, 6],
+      startHour: '08:00',
+      endHour: '18:30',
+      lunchStart: '12:00',
+      lunchEnd: '13:30',
+      requirePixDeposit: false,
+      depositAmount: 50,
+      professionals: [
+        { id: 'prof-c1', name: 'Dr. Carlos Mendes', specialty: 'Clínico / Especialista' },
+        { id: 'prof-c2', name: 'Dra. Juliana Alves', specialty: 'Avaliação & Estética' }
+      ]
+    },
+    categories: ['Consultas & Avaliações', 'Exames & Procedimentos', 'Pacotes de Tratamento'],
+    catalog: [
+      {
+        id: 'prd-cli-1',
+        name: 'Consulta Completa + Avaliação Detalhada (Retorno em 15 dias incluso)',
+        category: 'Consultas & Avaliações',
+        itemType: 'service',
+        price: 250.0,
+        promoPrice: 220.0,
+        stock: 'Agenda aberta',
+        imageUrl: '',
+        checkoutUrl: '',
+        active: true,
+        description: 'Atendimento humanizado com tempo dedicado, diagnóstico completo e retorno gratuito.'
+      },
+      {
+        id: 'prd-cli-2',
+        name: 'Limpeza / Profilaxia Completa + Check-up Preventivo',
+        category: 'Exames & Procedimentos',
+        itemType: 'service',
+        price: 220.0,
+        promoPrice: 189.0,
+        stock: 'Disponível',
+        imageUrl: '',
+        checkoutUrl: '',
+        active: true,
+        description: 'Procedimento completo realizado com equipamentos modernos e máximo conforto.'
+      }
+    ],
+    specificMessages: [
+      {
+        id: 'spc-cli-1',
+        title: 'Convênios e Nota para Reembolso',
+        triggers: 'convenio, plano de saude, unimed, bradesco, reembolso, particular',
+        reply:
+          'Atendemos particular com valor acessível e emitimos **Nota Fiscal Oficial para Reembolso** integral ou parcial no seu plano de saúde! Quer que eu veja os horários livres desta semana?',
+        active: true
+      }
+    ]
+  },
+
+  barbearia_estetica: {
+    id: 'barbearia_estetica',
+    label: 'Barbearia, Salão de Beleza ou Estética',
+    description: 'Marcação de horário por barbeiro/profissional, cortes, estética e assinatura mensal.',
+    color: '#d97706',
+    businessNiche: 'Barbearia, Beleza & Estética Avançada',
+    attendantName: 'Bianca',
+    attendantRole: 'Recepção & Agendamento VIP',
+    tone: 'closer',
+    paymentMethods: 'PIX, Cartão de Crédito/Débito e Assinatura VIP',
+    deliveryAndWarranty: 'Ambiente climatizado, bebida cortesia e profissionais especialistas!',
+    maxDiscountPercent: 10,
+    welcomeMessage:
+      '{{saudacao}}, {{cliente}}! Bem-vindo(a) à **{{empresa}}**! Quer **agendar seu horário hoje/amanhã** ou ver nossa **tabela de serviços e combos**?',
+    bookingConfig: {
+      enabled: true,
+      bookingLabel: 'Horário na Agenda',
+      slotDurationMinutes: 45,
+      workDays: [2, 3, 4, 5, 6],
+      startHour: '09:00',
+      endHour: '20:00',
+      lunchStart: '12:30',
+      lunchEnd: '13:30',
+      requirePixDeposit: false,
+      depositAmount: 30,
+      professionals: [
+        { id: 'prof-b1', name: 'Marcos (Master)', specialty: 'Corte, Barba & Visagismo' },
+        { id: 'prof-b2', name: 'Amanda (Especialista)', specialty: 'Estética, Coloração & Tratamentos' }
+      ]
+    },
+    categories: ['Cortes & Cabelo', 'Combo & Estética', 'Clube Assinatura Mensal', 'Produtos Home Care'],
+    catalog: [
+      {
+        id: 'prd-bar-1',
+        name: 'Corte Degradê / Social + Finalização Premium',
+        category: 'Cortes & Cabelo',
+        itemType: 'service',
+        price: 55.0,
+        promoPrice: 49.9,
+        stock: 'Disponível',
+        imageUrl: '',
+        checkoutUrl: '',
+        active: true,
+        description: 'Lavagem especial, corte personalizado ao seu estilo e pomada finalizadora.'
+      },
+      {
+        id: 'prd-bar-2',
+        name: 'Combo Completo (Cabelo + Barboterapia c/ Toalha Quente / Hidratação)',
+        category: 'Combo & Estética',
+        itemType: 'service',
+        price: 95.0,
+        promoPrice: 84.9,
+        stock: 'Mais pedido!',
+        imageUrl: '',
+        checkoutUrl: '',
+        active: true,
+        description: 'Experiência relaxante completa + bebida gelada cortesia!'
+      },
+      {
+        id: 'prd-bar-3',
+        name: 'Plano Clube VIP Ilimitado (Cortes livres o mês todo)',
+        category: 'Clube Assinatura Mensal',
+        itemType: 'service',
+        price: 149.9,
+        promoPrice: 129.9,
+        stock: 'Últimas vagas!',
+        imageUrl: '',
+        checkoutUrl: '',
+        active: true,
+        description: 'Venha quantas vezes quiser no mês com prioridade na agenda!'
+      }
+    ],
+    specificMessages: []
+  },
+
+  petshop: {
+    id: 'petshop',
+    label: 'Pet Shop & Clínica Veterinária',
+    description: 'Agendamento de Banho & Tosa, Consulta Veterinária + venda de Rações e Medicamentos!',
+    color: '#ec4899',
+    businessNiche: 'Pet Shop, Banho & Tosa e Veterinária',
+    attendantName: 'Carol',
+    attendantRole: 'Atendimento Pet & Agendamento',
+    tone: 'friendly',
+    paymentMethods: 'PIX, Cartão em até 6x e Táxi Dog disponível',
+    deliveryAndWarranty: 'Carinho total com seu pet, produtos hipoalergênicos e entrega expressa de rações!',
+    maxDiscountPercent: 10,
+    welcomeMessage:
+      '{{saudacao}}, {{cliente}}! Aqui é {{atendente}}, do **{{empresa}}**! Você quer **agendar Banho & Tosa / Consulta Veterinária** ou pedir **Ração / Produtos no Delivery**?',
+    bookingConfig: {
+      enabled: true,
+      bookingLabel: 'Banho & Tosa / Consulta Pet',
+      slotDurationMinutes: 60,
+      workDays: [1, 2, 3, 4, 5, 6],
+      startHour: '08:30',
+      endHour: '18:00',
+      lunchStart: '12:00',
+      lunchEnd: '13:00',
+      requirePixDeposit: false,
+      depositAmount: 30,
+      professionals: [
+        { id: 'prof-p1', name: 'Estética Pet (Banho & Tosa)', specialty: 'Cães e Gatos' },
+        { id: 'prof-p2', name: 'Dra. Fernanda (Veterinária)', specialty: 'Consultas & Vacinas' }
+      ]
+    },
+    categories: ['Banho & Tosa', 'Veterinária & Vacinas', 'Rações & Petiscos'],
+    catalog: [
+      {
+        id: 'prd-pet-1',
+        name: 'Banho Completo + Hidratação + Corte de Unhas',
+        category: 'Banho & Tosa',
+        itemType: 'service',
+        price: 65.0,
+        promoPrice: 58.0,
+        stock: 'Disponível',
+        imageUrl: '',
+        checkoutUrl: '',
+        active: true,
+        description: 'Shampoo neutro hipoalergênico, limpeza de ouvidos, perfume suave e lacinho/gravatinha.'
+      },
+      {
+        id: 'prd-pet-2',
+        name: 'Consulta Veterinária Completa + Check-up Geral',
+        category: 'Veterinária & Vacinas',
+        itemType: 'service',
+        price: 150.0,
+        promoPrice: 130.0,
+        stock: 'Disponível',
+        imageUrl: '',
+        checkoutUrl: '',
+        active: true,
+        description: 'Avaliação clínica completa do seu pet com orientação nutricional e preventiva.'
+      },
+      {
+        id: 'prd-pet-3',
+        name: 'Ração Super Premium 15kg (Entrega Rápida)',
+        category: 'Rações & Petiscos',
+        itemType: 'product',
+        price: 249.9,
+        promoPrice: 224.9,
+        stock: 'Disponível',
+        imageUrl: '',
+        checkoutUrl: '',
+        active: true,
+        description: 'Alta digestibilidade, pelagem brilhante e entrega grátis na região!'
+      }
+    ],
+    specificMessages: []
+  },
+
+  oficina: {
+    id: 'oficina',
+    label: 'Oficina Mecânica & Estética Automotiva',
+    description: 'Agendamento de Revisão, Troca de Óleo, Alinhamento, Lavagem Detalhada e Venda de Peças.',
+    color: '#ef4444',
+    businessNiche: 'Centro Automotivo, Oficina & Estética',
+    attendantName: 'Rodrigo',
+    attendantRole: 'Consultor Técnico Automotivo',
+    tone: 'closer',
+    paymentMethods: 'PIX com desconto à vista ou Cartão em até 10x',
+    deliveryAndWarranty: 'Peças originais com garantia, check-list em vídeo no WhatsApp e entrega no mesmo dia!',
+    maxDiscountPercent: 10,
+    welcomeMessage:
+      '{{saudacao}}, {{cliente}}! Bem-vindo(a) ao **{{empresa}}**! Quer **agendar revisão / lavagem / serviço** para seu veículo ou consultar **peças e valores**?',
+    bookingConfig: {
+      enabled: true,
+      bookingLabel: 'Box / Atendimento Automotivo',
+      slotDurationMinutes: 60,
+      workDays: [1, 2, 3, 4, 5, 6],
+      startHour: '08:00',
+      endHour: '18:00',
+      lunchStart: '12:00',
+      lunchEnd: '13:00',
+      requirePixDeposit: false,
+      depositAmount: 50,
+      professionals: [
+        { id: 'prof-o1', name: 'Box Mecânica & Revisão', specialty: 'Motor, Freios & Suspensão' },
+        { id: 'prof-o2', name: 'Box Estética Automotiva', specialty: 'Higienização, Polimento & Vitrificação' }
+      ]
+    },
+    categories: ['Revisão & Mecânica', 'Estética Automotiva', 'Peças, Óleos & Baterias'],
+    catalog: [
+      {
+        id: 'prd-ofi-1',
+        name: 'Revisão Preventiva 30 Itens + Troca de Óleo Sintético + Filtro',
+        category: 'Revisão & Mecânica',
+        itemType: 'service',
+        price: 320.0,
+        promoPrice: 279.0,
+        stock: 'Disponível',
+        imageUrl: '',
+        checkoutUrl: '',
+        active: true,
+        description: 'Óleo 100% sintético + filtro novo + inspeção completa de freios, suspensão e scanner.'
+      },
+      {
+        id: 'prd-ofi-2',
+        name: 'Polimento Técnico + Higienização Interna Completa',
+        category: 'Estética Automotiva',
+        itemType: 'service',
+        price: 450.0,
+        promoPrice: 389.0,
+        stock: 'Últimas vagas da semana!',
+        imageUrl: '',
+        checkoutUrl: '',
+        active: true,
+        description: 'Seu carro com brilho de zero km e interior higienizado contra ácaros e odores.'
+      }
+    ],
+    specificMessages: []
+  },
+
+  imobiliaria: {
+    id: 'imobiliaria',
+    label: 'Imobiliária, Corretores & Lançamentos',
+    description: 'Qualificação de clientes, envio de imóveis por categoria e agendamento automático de visitas!',
+    color: '#14b8a6',
+    businessNiche: 'Imobiliária, Venda & Locação de Imóveis',
+    attendantName: 'Patrícia',
+    attendantRole: 'Consultora Imobiliária',
+    tone: 'closer',
+    paymentMethods: 'Financiamento Bancário, FGTS, Consórcio e Entrada Facilitada',
+    deliveryAndWarranty: 'Assessoria jurídica completa da visita até a entrega das chaves!',
+    maxDiscountPercent: 5,
+    welcomeMessage:
+      '{{saudacao}}, {{cliente}}! Bem-vindo(a) à **{{empresa}}**! Você busca imóvel para **Comprar ou Alugar**? Posso te enviar nossas oportunidades ou **agendar uma visita presencial**!',
+    bookingConfig: {
+      enabled: true,
+      bookingLabel: 'Visita ao Imóvel / Reunião',
+      slotDurationMinutes: 60,
+      workDays: [1, 2, 3, 4, 5, 6],
+      startHour: '09:00',
+      endHour: '18:00',
+      lunchStart: '12:00',
+      lunchEnd: '13:00',
+      requirePixDeposit: false,
+      depositAmount: 0,
+      professionals: [
+        { id: 'prof-i1', name: 'Corretor Plantão Vendas', specialty: 'Casas, Apartamentos & Lançamentos' },
+        { id: 'prof-i2', name: 'Equipe Locação', specialty: 'Aluguel Residencial & Comercial' }
+      ]
+    },
+    categories: ['Apartamentos à Venda', 'Casas em Condomínio', 'Locação Mensal'],
+    catalog: [
+      {
+        id: 'prd-imo-1',
+        name: 'Apartamento 2 Quartos (1 Suíte) c/ Varanda Gourmet e Lazer Completo',
+        category: 'Apartamentos à Venda',
+        itemType: 'product',
+        price: 380000.0,
+        promoPrice: 365000.0,
+        stock: 'Últimas unidades!',
+        imageUrl: 'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?w=600&q=80',
+        checkoutUrl: '',
+        active: true,
+        description: 'Aceita FGTS e financiamento! Piscina, academia, portaria 24h e vaga coberta.'
+      }
+    ],
+    specificMessages: []
+  },
+
   servicos: {
     id: 'servicos',
     label: 'Serviços Prestados, Clínica ou Assistência',

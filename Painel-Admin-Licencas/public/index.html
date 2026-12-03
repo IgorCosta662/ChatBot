@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Painel Mestre PRO — Licenças, Desbloqueio & Financeiro</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --card: #111827;
+      --card2: #1e293b;
+      --border: #263349;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --green: #10b981;
+      --indigo: #6366f1;
+      --sky: #0ea5e9;
+      --rose: #f43f5e;
+      --amber: #f59e0b;
+      --purple: #a855f7;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); min-height: 100vh; padding: 22px; }
+    .container { max-width: 1260px; margin: 0 auto; }
+    .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 20px; }
+    .ico { width: 15px; height: 15px; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; fill: none; flex-shrink: 0; vertical-align: middle; }
+    .ico-lg { width: 22px; height: 22px; }
+    .ico-sm { width: 13px; height: 13px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+    .dot-green { background: #34d399; }
+    .dot-sky { background: #38bdf8; }
+    .dot-amber { background: #fbbf24; }
+    .dot-red { background: #fb7185; }
+    .badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; }
+    .badge-green { background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(16,185,129,0.4); }
+    .badge-sky { background: rgba(14,165,233,0.2); color: #7dd3fc; border: 1px solid rgba(14,165,233,0.45); }
+    .badge-purple { background: rgba(168,85,247,0.2); color: #d8b4fe; border: 1px solid rgba(168,85,247,0.45); }
+    .badge-red { background: rgba(244,63,94,0.2); color: #fda4af; border: 1px solid rgba(244,63,94,0.45); }
+    .badge-amber { background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4); }
+    h1 { margin: 6px 0 4px 0; font-size: 23px; display: flex; align-items: center; gap: 9px; }
+    h3 { display: flex; align-items: center; gap: 8px; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 6px; background: var(--card); padding: 6px; border-radius: 14px; border: 1px solid var(--border); }
+    .tab-btn { padding: 9px 14px; border-radius: 10px; border: none; background: transparent; color: var(--muted); font-weight: 700; font-size: 12.5px; cursor: pointer; transition: 0.15s; display: inline-flex; align-items: center; gap: 6px; }
+    .tab-btn.active { background: var(--indigo); color: white; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 16px; }
+    .kpi-label { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+    .kpi-val { font-size: 24px; font-weight: 800; margin-top: 5px; }
+    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 20px; margin-bottom: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+    label { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
+    input, select, textarea { width: 100%; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: #050811; color: white; font-size: 13px; }
+    input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--green); }
+    .search-wrap { position: relative; flex: 1; }
+    .search-wrap .ico { position: absolute; left: 11px; top: 10px; color: var(--muted); }
+    .search-wrap input { padding-left: 34px; }
+    .btn { padding: 8px 13px; border-radius: 10px; border: none; font-weight: 700; font-size: 12px; cursor: pointer; transition: 0.15s; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+    .btn-green { background: var(--green); color: #022c22; }
+    .btn-green:hover { filter: brightness(1.1); }
+    .btn-sky { background: var(--sky); color: #082f49; }
+    .btn-sky:hover { filter: brightness(1.1); }
+    .btn-indigo { background: var(--indigo); color: white; }
+    .btn-rose { background: rgba(244,63,94,0.18); color: #fda4af; border: 1px solid rgba(244,63,94,0.4); }
+    .btn-rose:hover { background: var(--rose); color: white; }
+    .btn-amber { background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4); }
+    .btn-dark { background: var(--card2); color: #e2e8f0; border: 1px solid var(--border); }
+    .btn-dark:hover { border-color: #64748b; }
+    .filter-pill { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); background: #0b1120; color: var(--muted); font-size: 12px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+    .filter-pill.active { background: var(--indigo); border-color: var(--indigo); color: white; }
+    .lic-card { background: #0b1220; border: 1px solid var(--border); border-radius: 16px; padding: 16px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 12px; }
+    .lic-card.locked { border-color: rgba(244,63,94,0.5); background: linear-gradient(90deg, rgba(244,63,94,0.06), #0b1220 40%); }
+    .lic-card.trust { border-color: rgba(14,165,233,0.5); }
+    .key-box { font-family: monospace; font-size: 13.5px; font-weight: 800; letter-spacing: 1px; background: #04070e; border: 1px dashed #3b82f6; color: #93c5fd; padding: 5px 11px; border-radius: 8px; }
+    .meta-row { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    .meta-item { display: inline-flex; align-items: center; gap: 5px; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.75); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 90; }
+    .modal { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 22px; width: 100%; max-width: 640px; max-height: 92vh; overflow-y: auto; }
+    .toast { position: fixed; bottom: 20px; right: 20px; background: #065f46; border: 1px solid #10b981; color: white; padding: 12px 18px; border-radius: 12px; font-size: 13px; font-weight: 700; display: none; z-index: 120; box-shadow: 0 15px 40px rgba(0,0,0,0.6); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-size: 11.5px; text-transform: uppercase; }
+    pre { background: #05080f; border: 1px solid var(--border); padding: 12px; border-radius: 10px; font-size: 11.5px; color: #a5f3fc; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <div>
+        <span class="badge badge-green" id="hdrBadge">CENTRAL COMERCIAL DO VENDEDOR (SEU PC)</span>
+        <h1 id="hdrTitle">Gestor PRO de Licenças, Desbloqueio & Mensalidades</h1>
+        <div style="font-size:12.5px;color:var(--muted)">
+          Liberação automática via PIX, desbloqueio manual imediato em 1 clique, controle de PCs e extrato financeiro.
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab-btn active" id="btn-licenses" onclick="switchTab('licenses')"></button>
+        <button class="tab-btn" id="btn-finance" onclick="switchTab('finance')"></button>
+        <button class="tab-btn" id="btn-autopay" onclick="switchTab('autopay')"></button>
+        <button class="tab-btn" id="btn-settings" onclick="switchTab('settings')"></button>
+      </div>
+    </div>
+
+    <!-- KPIS -->
+    <div class="kpis">
+      <div class="kpi">
+        <div class="kpi-label">Total de Clientes</div>
+        <div class="kpi-val" id="kpiTotal">0</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Liberados / Ativos</div>
+        <div class="kpi-val" style="color:var(--green)" id="kpiActive">0</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Travados (Vencidos/Bloq.)</div>
+        <div class="kpi-val" style="color:var(--rose)" id="kpiLocked">0</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Mensalidades Ativas (MRR)</div>
+        <div class="kpi-val" style="color:#818cf8" id="kpiMrr">R$ 0,00</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Total Recebido no Caixa</div>
+        <div class="kpi-val" style="color:#34d399" id="kpiCash">R$ 0,00</div>
+      </div>
+    </div>
+
+    <!-- ABA 1: CLIENTES & CHAVES -->
+    <div id="tab-licenses">
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="toggleCreateBox()">
+          <h3 style="margin:0;font-size:15.5px" id="titleCreateLic">Cadastrar Novo Cliente & Gerar Chave Serial</h3>
+          <span class="btn btn-green" id="btnToggleCreate">Abrir Cadastro</span>
+        </div>
+
+        <form id="createForm" onsubmit="createLicense(event)" style="display:none;margin-top:16px;padding-top:16px;border-top:1px solid var(--border)">
+          <div class="grid">
+            <div>
+              <label>Nome da Empresa Cliente *</label>
+              <input id="fCompany" required placeholder="Ex: Monster Suplementos" />
+            </div>
+            <div>
+              <label>Nome do Dono / Responsável</label>
+              <input id="fOwner" placeholder="Ex: Marcos" />
+            </div>
+            <div>
+              <label>WhatsApp (DDI+DDD+Número)</label>
+              <input id="fPhone" placeholder="Ex: 5511999998888" />
+            </div>
+            <div>
+              <label>E-mail do Cliente (p/ PIX Auto/Webhook)</label>
+              <input id="fEmail" type="email" placeholder="cliente@loja.com" />
+            </div>
+            <div>
+              <label>Valor Mensalidade (R$)</label>
+              <input id="fPrice" type="number" step="0.01" value="149.90" />
+            </div>
+            <div>
+              <label>Ciclo / Prazo Inicial</label>
+              <select id="fDays">
+                <option value="3">3 dias (Demonstração Rápida)</option>
+                <option value="7">7 dias (Teste Grátis)</option>
+                <option value="30" selected>30 dias (Mensal Padrão)</option>
+                <option value="90">90 dias (Trimestral)</option>
+                <option value="365">365 dias (Anual)</option>
+                <option value="9999">Vitalícia (Sem Vencimento)</option>
+              </select>
+            </div>
+            <div>
+              <label>Limite de Computadores (PCs)</label>
+              <select id="fMaxMachines">
+                <option value="1" selected>1 Computador</option>
+                <option value="2">Até 2 Computadores</option>
+                <option value="3">Até 3 Computadores</option>
+                <option value="5">Até 5 Computadores</option>
+                <option value="10">Até 10 Computadores</option>
+              </select>
+            </div>
+            <div>
+              <label>Aviso Individual p/ Tela (Opcional)</label>
+              <input id="fNotice" placeholder="Ex: Bem-vindo ao Plano VIP!" />
+            </div>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:20px;margin-top:14px;align-items:center;justify-content:space-between">
+            <div style="display:flex;flex-wrap:wrap;gap:18px">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:white;margin:0">
+                <input type="checkbox" id="fMultiComp" />
+                <span>Liberar Modo Agência (Multi-Empresas) para este cliente</span>
+              </label>
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:#34d399;margin:0">
+                <input type="checkbox" id="fInitialPaid" />
+                <span>Já pagou a 1ª mensalidade (Lançar no Caixa)</span>
+              </label>
+            </div>
+
+            <button type="submit" class="btn btn-green" id="btnSubmitCreate" style="padding:11px 20px;font-size:13px">
+              Gerar Chave e Salvar Cliente
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- FILTROS E BUSCA -->
+      <div class="panel">
+        <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:16px">
+          <div style="display:flex;flex-wrap:wrap;gap:6px" id="filterBar">
+            <button class="filter-pill active" onclick="setFilter('all', this)">Todas</button>
+            <button class="filter-pill" onclick="setFilter('active', this)"><span class="dot dot-green"></span> Em Dia</button>
+            <button class="filter-pill" onclick="setFilter('trust', this)"><span class="dot dot-sky"></span> Liberadas s/ Pagar</button>
+            <button class="filter-pill" onclick="setFilter('expiring', this)"><span class="dot dot-amber"></span> Vencendo (&le; 5d)</button>
+            <button class="filter-pill" onclick="setFilter('locked', this)"><span class="dot dot-red"></span> Vencidas / Bloqueadas</button>
+          </div>
+
+          <div style="display:flex;gap:8px;min-width:280px">
+            <div class="search-wrap" id="searchWrap">
+              <input id="searchInput" oninput="renderLicenses()" placeholder="Buscar empresa, chave ou telefone..." />
+            </div>
+            <button class="btn btn-dark" id="btnRefreshTop" onclick="loadData()" title="Atualizar lista"></button>
+          </div>
+        </div>
+
+        <div id="licensesList"></div>
+      </div>
+    </div>
+
+    <!-- ABA 2: EXTRATO FINANCEIRO & CAIXA -->
+    <div id="tab-finance" style="display:none">
+      <div class="panel">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:16px">
+          <div>
+            <h3 style="margin:0" id="titleFinance">Histórico de Mensalidades Recebidas</h3>
+            <p style="font-size:12px;color:var(--muted);margin:4px 0 0 0">
+              Registra todos os pagamentos automáticos (Mercado Pago / Webhook) e confirmações manuais.
+            </p>
+          </div>
+          <button class="btn btn-indigo" id="btnExportCsv" onclick="exportPaymentsCsv()">Exportar Planilha CSV</button>
+        </div>
+        <div id="paymentsTableBox"></div>
+      </div>
+    </div>
+
+    <!-- ABA 3: LIBERAÇÃO 100% AUTOMÁTICA AO PAGAR -->
+    <div id="tab-autopay" style="display:none">
+      <div class="panel">
+        <span class="badge badge-green" id="badgeAutoPay">DESTRAVAMENTO 100% SOZINHO 24H</span>
+        <h3 style="margin:8px 0 6px 0" id="titleAutoPay">Liberação Automática Assim que o Cliente Paga</h3>
+        <p style="font-size:12.5px;color:var(--muted);margin-top:0;line-height:1.5">
+          Ativando o <strong>Mercado Pago</strong> abaixo, quando o cliente vence, o programa gera um <strong>PIX Dinâmico Único</strong> na tela travada dele e consulta o banco a cada 4 segundos: <strong>assim que ele paga no celular, soma +30 dias, lança no seu Caixa e destrava a tela dele sozinho na mesma hora!</strong>
+        </p>
+
+        <div class="grid" style="margin-top:16px">
+          <div>
+            <label>Provedor de Baixa Automática</label>
+            <select id="apProvider">
+              <option value="none">Apenas Minha Chave PIX Comum (Confirmação c/ 1 clique)</option>
+              <option value="mercadopago">Mercado Pago PIX Automático (Recomendado)</option>
+            </select>
+          </div>
+          <div>
+            <label>Access Token de Produção do Mercado Pago (APP_USR-...)</label>
+            <input id="apMpToken" type="password" placeholder="APP_USR-1234567890..." />
+          </div>
+        </div>
+
+        <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border)">
+          <label id="lblWebhook">Webhook Universal para Asaas, Kiwify, Kirvano ou Mercado Pago (Opcional):</label>
+          <p style="font-size:12px;color:var(--muted);margin:4px 0 8px 0">
+            Se você vender assinatura recorrente no Asaas/Kiwify, aponte o Webhook de pagamento aprovado para o endereço público deste servidor + <code>/api/webhooks/payment</code>:
+          </p>
+          <pre id="webhookUrlPreview">POST http://localhost:4000/api/webhooks/payment</pre>
+        </div>
+
+        <div style="margin-top:16px">
+          <button class="btn btn-green" id="btnSaveAutoPay" onclick="saveSettings()">Salvar Configuração de Baixa Automática</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ABA 4: MEU PIX, AVISO GLOBAL & CONEXÃO NUVEM -->
+    <div id="tab-settings" style="display:none">
+      <div class="panel">
+        <h3 style="margin:0 0 12px 0" id="titleVendorCfg">Seus Dados de Cobrança & Comportamento do Desbloqueio</h3>
+        <div class="grid">
+          <div>
+            <label>Seu Nome ou Sua Empresa</label>
+            <input id="sVendorName" />
+          </div>
+          <div>
+            <label>Prefixo das Suas Chaves (Ex: OMNI)</label>
+            <input id="sPrefix" maxlength="6" placeholder="OMNI" />
+          </div>
+          <div>
+            <label>Sua Chave PIX Padrão</label>
+            <input id="sPixKey" />
+          </div>
+          <div>
+            <label>Sua Cidade (p/ QR Code PIX)</label>
+            <input id="sCity" />
+          </div>
+          <div>
+            <label>Seu WhatsApp de Suporte (DDI+DDD+Nº)</label>
+            <input id="sWhats" placeholder="5511999999999" />
+          </div>
+          <div>
+            <label>Dias de Tolerância Automática após Vencer</label>
+            <input id="sGrace" type="number" min="0" max="15" />
+          </div>
+          <div>
+            <label>Dias Padrão ao Clicar em "Desbloquear s/ Pagar"</label>
+            <input id="sTrustDays" type="number" min="1" max="60" value="5" />
+          </div>
+        </div>
+
+        <div style="margin-top:14px">
+          <label id="lblGlobalNotice">Aviso Global no Topo da Tela de TODOS os Clientes (Deixe vazio para ocultar):</label>
+          <input id="sGlobalNotice" placeholder="Ex: Manutenção programada domingo às 23h / Nova atualização disponível!" />
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3 style="margin:0 0 8px 0" id="titleCloudCfg">Conexão com a Pasta Versao-Cliente</h3>
+        <div class="grid">
+          <div>
+            <label>Modo de Conexão</label>
+            <select id="sMode" onchange="toggleCloudFields()">
+              <option value="direct">Servidor Direto / Rede / VPS / Túnel (Padrão)</option>
+              <option value="supabase">Supabase Nuvem Grátis 24h</option>
+            </select>
+          </div>
+          <div id="boxDirect">
+            <label>URL deste Servidor (Local ou Domínio VPS/Túnel)</label>
+            <input id="sServerUrl" placeholder="http://localhost:4000" />
+          </div>
+        </div>
+
+        <div id="boxSupabase" style="display:none;margin-top:14px">
+          <div class="grid">
+            <div>
+              <label>Supabase Project URL</label>
+              <input id="sSupaUrl" placeholder="https://xxxx.supabase.co" />
+            </div>
+            <div>
+              <label>Supabase API Key (anon / public)</label>
+              <input id="sSupaKey" placeholder="eyJhbGciOi..." />
+            </div>
+          </div>
+          <div style="margin-top:12px">
+            <label>SQL da Tabela no Supabase:</label>
+            <pre>create table if not exists public.omnibot_licenses (
+  license_key text primary key,
+  company_name text,
+  plan_name text,
+  monthly_price numeric default 149.9,
+  status text default 'active',
+  expires_at timestamptz,
+  hwid text default '',
+  vendor_name text,
+  vendor_pix_key text,
+  vendor_city text,
+  support_whatsapp text,
+  pix_copy_paste text
+);
+alter table public.omnibot_licenses enable row level security;
+create policy "Acesso licencas" on public.omnibot_licenses for all using (true) with check (true);</pre>
+          </div>
+        </div>
+
+        <div style="margin-top:16px;display:flex;gap:10px;flex-wrap:wrap">
+          <button class="btn btn-green" id="btnSaveAllCfg" onclick="saveSettings()">Salvar Tudo & Atualizar Pasta Versao-Cliente</button>
+          <button class="btn btn-indigo" id="btnSyncSupa" onclick="syncAllSupabase()">Sincronizar Todas c/ Supabase</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL EDITAR CLIENTE -->
+  <div class="modal-backdrop" id="editModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+        <h3 style="margin:0" id="titleEditModal">Editar Licença, Prazo & Permissões</h3>
+        <button class="btn btn-dark" id="btnCloseModal" onclick="closeEditModal()"></button>
+      </div>
+      <input type="hidden" id="eId" />
+      <div class="grid">
+        <div>
+          <label>Empresa Cliente</label>
+          <input id="eCompany" />
+        </div>
+        <div>
+          <label>Responsável</label>
+          <input id="eOwner" />
+        </div>
+        <div>
+          <label>WhatsApp</label>
+          <input id="ePhone" />
+        </div>
+        <div>
+          <label>E-mail</label>
+          <input id="eEmail" />
+        </div>
+        <div>
+          <label>Mensalidade (R$)</label>
+          <input id="ePrice" type="number" step="0.01" />
+        </div>
+        <div>
+          <label>Data de Vencimento Exata</label>
+          <input id="eExpires" type="date" />
+        </div>
+        <div>
+          <label>Limite de PCs Permitidos</label>
+          <input id="eMaxMachines" type="number" min="1" max="50" />
+        </div>
+        <div>
+          <label>Nome do Plano</label>
+          <input id="ePlan" />
+        </div>
+      </div>
+
+      <div style="margin-top:12px">
+        <label id="lblEditNotice">Aviso Individual na Tela deste Cliente (Aparece em destaque lá no programa dele!):</label>
+        <input id="eNotice" placeholder="Ex: Olá! Sua fatura vence dia 10, pague com desconto via PIX!" />
+      </div>
+
+      <div style="margin-top:12px">
+        <label>Observações Internas (Só você vê)</label>
+        <input id="eNotes" />
+      </div>
+
+      <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:14px">
+        <label style="display:flex;align-items:center;gap:8px;color:white;cursor:pointer">
+          <input type="checkbox" id="eMulti" /> Liberar Multi-Empresas (Agência)
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;color:#d8b4fe;cursor:pointer">
+          <input type="checkbox" id="eLifetime" /> Licença Vitalícia (Nunca vence por data)
+        </label>
+      </div>
+
+      <div style="margin-top:18px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <button class="btn btn-amber" id="btnRegenKey" onclick="regenerateKeyFromModal()">Trocar Chave Serial</button>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-dark" onclick="closeEditModal()">Cancelar</button>
+          <button class="btn btn-green" id="btnSaveModal" onclick="saveEditModal()">Salvar Alterações</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // Biblioteca interna de ícones vetoriais SVG (Lucide Clean Icons — zero emojis)
+    const SVG_PATHS = {
+      key: '<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>',
+      dollar: '<line x1="12" x2="12" y1="2" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+      zap: '<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+      settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+      plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+      search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+      refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+      download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+      link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+      save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>',
+      bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+      cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
+      edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+      close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+      lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+      unlock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>',
+      check: '<path d="M20 6 9 17l-5-5"/>',
+      shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+      laptop: '<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/>',
+      building: '<rect width="16" height="20" x="4" y="2" rx="2" ry="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01"/><path d="M16 6h.01"/><path d="M12 6h.01"/><path d="M12 10h.01"/><path d="M12 14h.01"/><path d="M16 10h.01"/><path d="M16 14h.01"/><path d="M8 10h.01"/><path d="M8 14h.01"/>',
+      copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+      phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+      calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+      clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+      trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+      infinity: '<path d="M12 12c-2-2.67-4-4-6-4a4 4 0 1 0 0 8c2 0 4-1.33 6-4Zm0 0c2 2.67 4 4 6 4a4 4 0 0 0 0-8c-2 0-4 1.33-6 4Z"/>'
+    };
+
+    function ico(name, extraClass = '') {
+      return `<svg viewBox="0 0 24 24" class="ico ${extraClass}">${SVG_PATHS[name] || ''}</svg>`;
+    }
+
+    // Injeta ícones estáticos nos títulos, abas e botões fixos da página
+    function initStaticIcons() {
+      document.getElementById('hdrBadge').innerHTML = `${ico('zap', 'ico-sm')} CENTRAL COMERCIAL DO VENDEDOR (SEU PC)`;
+      document.getElementById('hdrTitle').innerHTML = `${ico('key', 'ico-lg')} Gestor PRO de Licenças, Desbloqueio & Mensalidades`;
+      document.getElementById('btn-licenses').innerHTML = `${ico('key')} Clientes & Chaves`;
+      document.getElementById('btn-finance').innerHTML = `${ico('dollar')} Extrato Financeiro`;
+      document.getElementById('btn-autopay').innerHTML = `${ico('zap')} PIX Automático`;
+      document.getElementById('btn-settings').innerHTML = `${ico('settings')} Meu PIX & Nuvem`;
+      document.getElementById('titleCreateLic').innerHTML = `${ico('plus')} Cadastrar Novo Cliente & Gerar Chave Serial`;
+      document.getElementById('btnSubmitCreate').innerHTML = `${ico('key')} Gerar Chave e Salvar Cliente`;
+      document.getElementById('searchWrap').insertAdjacentHTML('afterbegin', ico('search'));
+      document.getElementById('btnRefreshTop').innerHTML = ico('refresh');
+      document.getElementById('titleFinance').innerHTML = `${ico('dollar')} Histórico de Mensalidades Recebidas`;
+      document.getElementById('btnExportCsv').innerHTML = `${ico('download')} Exportar Planilha CSV`;
+      document.getElementById('badgeAutoPay').innerHTML = `${ico('zap', 'ico-sm')} DESTRAVAMENTO 100% SOZINHO 24H`;
+      document.getElementById('titleAutoPay').innerHTML = `${ico('zap')} Liberação Automática Assim que o Cliente Paga`;
+      document.getElementById('lblWebhook').innerHTML = `${ico('link', 'ico-sm')} Webhook Universal para Asaas, Kiwify, Kirvano ou Mercado Pago (Opcional):`;
+      document.getElementById('btnSaveAutoPay').innerHTML = `${ico('save')} Salvar Configuração de Baixa Automática`;
+      document.getElementById('titleVendorCfg').innerHTML = `${ico('dollar')} Seus Dados de Cobrança & Comportamento do Desbloqueio`;
+      document.getElementById('lblGlobalNotice').innerHTML = `${ico('bell', 'ico-sm')} Aviso Global no Topo da Tela de TODOS os Clientes (Deixe vazio para ocultar):`;
+      document.getElementById('titleCloudCfg').innerHTML = `${ico('cloud')} Conexão com a Pasta Versao-Cliente`;
+      document.getElementById('btnSaveAllCfg').innerHTML = `${ico('save')} Salvar Tudo & Atualizar Pasta Versao-Cliente`;
+      document.getElementById('btnSyncSupa').innerHTML = `${ico('cloud')} Sincronizar Todas c/ Supabase`;
+      document.getElementById('titleEditModal').innerHTML = `${ico('edit')} Editar Licença, Prazo & Permissões`;
+      document.getElementById('btnCloseModal').innerHTML = ico('close');
+      document.getElementById('lblEditNotice').innerHTML = `${ico('bell', 'ico-sm')} Aviso Individual na Tela deste Cliente (Aparece em destaque lá no programa dele!):`;
+      document.getElementById('btnRegenKey').innerHTML = `${ico('refresh')} Trocar Chave Serial`;
+      document.getElementById('btnSaveModal').innerHTML = `${ico('save')} Salvar Alterações`;
+    }
+
+    let state = { vendorSettings: {}, licenses: [], payments: [] };
+    let currentFilter = 'all';
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.innerHTML = `${ico('check')} <span style="margin-left:6px">${msg}</span>`;
+      t.style.display = 'flex';
+      t.style.alignItems = 'center';
+      setTimeout(() => { t.style.display = 'none'; }, 3200);
+    }
+
+    function switchTab(tab) {
+      ['licenses', 'finance', 'autopay', 'settings'].forEach(id => {
+        document.getElementById('tab-' + id).style.display = id === tab ? 'block' : 'none';
+        document.getElementById('btn-' + id).classList.toggle('active', id === tab);
+      });
+    }
+
+    function toggleCreateBox() {
+      const f = document.getElementById('createForm');
+      const open = f.style.display === 'none';
+      f.style.display = open ? 'block' : 'none';
+      document.getElementById('btnToggleCreate').textContent = open ? 'Fechar' : 'Abrir Cadastro';
+    }
+
+    function setFilter(f, btn) {
+      currentFilter = f;
+      document.querySelectorAll('#filterBar .filter-pill').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderLicenses();
+    }
+
+    function toggleCloudFields() {
+      const m = document.getElementById('sMode').value;
+      document.getElementById('boxDirect').style.display = m === 'direct' ? 'block' : 'none';
+      document.getElementById('boxSupabase').style.display = m === 'supabase' ? 'block' : 'none';
+    }
+
+    async function loadData() {
+      const res = await fetch('/api/admin/bootstrap');
+      state = await res.json();
+      renderKpis();
+      renderLicenses();
+      renderPayments();
+      fillSettings();
+    }
+
+    function renderKpis() {
+      const list = state.licenses || [];
+      const active = list.filter(l => l.valid);
+      const locked = list.filter(l => !l.valid);
+      const mrr = active.filter(l => !l.isLifetime).reduce((acc, l) => acc + Number(l.monthlyPrice || 0), 0);
+      const cash = (state.payments || []).reduce((acc, p) => acc + Number(p.amount || 0), 0);
+
+      document.getElementById('kpiTotal').textContent = list.length;
+      document.getElementById('kpiActive').textContent = active.length;
+      document.getElementById('kpiLocked').textContent = locked.length;
+      document.getElementById('kpiMrr').textContent = 'R$ ' + mrr.toFixed(2).replace('.', ',');
+      document.getElementById('kpiCash').textContent = 'R$ ' + cash.toFixed(2).replace('.', ',');
+    }
+
+    function renderLicenses() {
+      const box = document.getElementById('licensesList');
+      const q = (document.getElementById('searchInput')?.value || '').toLowerCase().trim();
+
+      const filtered = (state.licenses || []).filter(l => {
+        if (currentFilter === 'active' && (!l.valid || l.inTrustOverride)) return false;
+        if (currentFilter === 'trust' && !l.inTrustOverride) return false;
+        if (currentFilter === 'expiring' && (!l.valid || l.isLifetime || l.daysLeft > 5)) return false;
+        if (currentFilter === 'locked' && l.valid) return false;
+
+        if (!q) return true;
+        return (
+          (l.companyName || '').toLowerCase().includes(q) ||
+          (l.key || '').toLowerCase().includes(q) ||
+          (l.ownerName || '').toLowerCase().includes(q) ||
+          (l.phone || '').toLowerCase().includes(q)
+        );
+      });
+
+      if (!filtered.length) {
+        box.innerHTML = '<p style="color:var(--muted);font-size:13px;text-align:center;padding:24px">Nenhum cliente encontrado neste filtro.</p>';
+        return;
+      }
+
+      const defaultTrustDays = state.vendorSettings?.manualUnlockDefaultDays || 5;
+
+      box.innerHTML = filtered.map(lic => {
+        const expDate = lic.isLifetime ? 'Vitalícia' : new Date(lic.expiresAt).toLocaleDateString('pt-BR');
+        let badge = `<span class="badge badge-green"><span class="dot dot-green"></span> EM DIA (${lic.daysLeft}d restantes)</span>`;
+        let cardClass = 'lic-card';
+
+        if (lic.computedStatus === 'lifetime') {
+          badge = `<span class="badge badge-purple">${ico('infinity', 'ico-sm')} VITALÍCIA ATIVA</span>`;
+        } else if (lic.computedStatus === 'trust_unlocked') {
+          const trustDate = new Date(lic.trustUnlockUntil).toLocaleDateString('pt-BR');
+          badge = `<span class="badge badge-sky">${ico('unlock', 'ico-sm')} LIBERADA MANUALMENTE S/ PAGAR (até ${trustDate})</span>`;
+          cardClass = 'lic-card trust';
+        } else if (lic.computedStatus === 'blocked') {
+          badge = `<span class="badge badge-red">${ico('lock', 'ico-sm')} BLOQUEADA MANUALMENTE</span>`;
+          cardClass = 'lic-card locked';
+        } else if (lic.computedStatus === 'expired') {
+          badge = `<span class="badge badge-red"><span class="dot dot-red"></span> MENSALIDADE VENCIDA (TELA TRAVADA)</span>`;
+          cardClass = 'lic-card locked';
+        } else if (lic.daysLeft <= 5) {
+          badge = `<span class="badge badge-amber"><span class="dot dot-amber"></span> VENCE EM ${lic.daysLeft} DIA(S)</span>`;
+        }
+
+        const machinesUsed = (lic.machines || []).length;
+        const maxM = lic.maxMachines || 1;
+        const pcText = machinesUsed > 0
+          ? `<span class="meta-item">${ico('laptop', 'ico-sm')} PCs: <strong style="color:white">${machinesUsed}/${maxM}</strong> (${lic.machines.map(m => m.machineName).join(', ')})</span>`
+          : `<span class="meta-item">${ico('laptop', 'ico-sm')} 0/${maxM} PCs conectados</span>`;
+
+        const lastPing = lic.lastCheckAt
+          ? `<span class="meta-item">${ico('clock', 'ico-sm')} Online em: ${new Date(lic.lastCheckAt).toLocaleString('pt-BR')}</span>`
+          : `<span class="meta-item">${ico('clock', 'ico-sm')} Ainda não abriu o programa</span>`;
+
+        const multiBadge = lic.allowMultiCompany
+          ? `<span class="badge badge-purple">${ico('building', 'ico-sm')} Multi-Empresas ON</span>`
+          : '';
+
+        const noticeInfo = lic.clientNotice
+          ? `<div style="font-size:11.5px;color:#fcd34d;margin-top:6px;display:flex;align-items:center;gap:6px">${ico('bell', 'ico-sm')} <span>Aviso ativo na tela: "${lic.clientNotice}"</span></div>`
+          : '';
+
+        let mainActions = '';
+        if (!lic.valid) {
+          mainActions = `
+            <button class="btn btn-green" onclick="confirmPayment('${lic.id}', ${lic.monthlyPrice || 0})" title="Soma +30 dias, registra no Extrato Financeiro e destrava a tela do cliente automaticamente!">
+              ${ico('dollar')} Confirmar Pagamento (+30d)
+            </button>
+            <button class="btn btn-sky" onclick="manualUnlock('${lic.id}', ${defaultTrustDays})" title="Destrava a tela do cliente IMEDIATAMENTE por ${defaultTrustDays} dias mesmo vencido e sem pagar!">
+              ${ico('unlock')} Desbloquear Agora (+${defaultTrustDays}d s/ Pagar)
+            </button>
+          `;
+        } else {
+          mainActions = `
+            <button class="btn btn-green" onclick="confirmPayment('${lic.id}', ${lic.monthlyPrice || 0})">
+              ${ico('dollar')} Pagou (+30d)
+            </button>
+            <button class="btn btn-rose" onclick="patchLic('${lic.id}', { action: 'block_now' }, 'Cliente bloqueado! A tela dele vai travar em segundos.')">
+              ${ico('lock')} Bloquear Tela Agora
+            </button>
+          `;
+        }
+
+        return `
+          <div class="${cardClass}">
+            <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:flex-start">
+              <div style="flex:1;min-width:270px">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+                  <strong style="font-size:16.5px">${lic.companyName}</strong>
+                  ${badge}
+                  ${multiBadge}
+                  <span style="font-size:12.5px;color:#818cf8;font-weight:800">R$ ${Number(lic.monthlyPrice || 0).toFixed(2)}/mês</span>
+                </div>
+
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+                  <span class="key-box">${lic.key}</span>
+                  <button class="btn btn-dark" onclick="copyText('${lic.key}', 'Chave copiada!')">${ico('copy', 'ico-sm')} Copiar Chave</button>
+                  <button class="btn btn-dark" onclick="sendWhatsAppToClient('${lic.id}')">${ico('phone', 'ico-sm')} WhatsApp Cliente</button>
+                </div>
+
+                <div class="meta-row">
+                  <span class="meta-item">${ico('calendar', 'ico-sm')} Vencimento: <strong style="color:white">${expDate}</strong></span>
+                  ${pcText}
+                  ${lastPing}
+                </div>
+                ${noticeInfo}
+              </div>
+
+              <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+                ${mainActions}
+                <button class="btn btn-dark" onclick="openEditModal('${lic.id}')" title="Editar vencimento, valor, PCs ou mandar aviso na tela">${ico('edit', 'ico-sm')} Editar / Aviso</button>
+                <button class="btn btn-amber" onclick="patchLic('${lic.id}', { action: 'expire_now' }, 'Simulado vencimento! Veja a tela do cliente travar.')" title="Simular vencimento ontem para testar">${ico('clock', 'ico-sm')} Vencer</button>
+                ${machinesUsed > 0 ? `<button class="btn btn-dark" onclick="patchLic('${lic.id}', { action: 'reset_hwid' }, 'Computadores desvinculados!')" title="Permitir ativar em novo PC">${ico('laptop', 'ico-sm')} Reset PC</button>` : ''}
+                <button class="btn btn-dark" onclick="deleteLic('${lic.id}')" title="Excluir cliente">${ico('trash', 'ico-sm')}</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderPayments() {
+      const box = document.getElementById('paymentsTableBox');
+      const list = state.payments || [];
+      if (!list.length) {
+        box.innerHTML = '<p style="color:var(--muted);font-size:13px">Nenhum pagamento registrado ainda. Quando um cliente pagar pelo PIX Automático ou você clicar em "Confirmar Pagamento (+30d)", ele aparece aqui!</p>';
+        return;
+      }
+      box.innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>Data / Hora</th>
+              <th>Empresa Cliente</th>
+              <th>Chave</th>
+              <th>Método</th>
+              <th>Valor Pago</th>
+              <th>Detalhe</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            ${list.map(p => `
+              <tr>
+                <td>${new Date(p.paidAt).toLocaleString('pt-BR')}</td>
+                <td><strong>${p.companyName}</strong></td>
+                <td style="font-family:monospace;font-size:12px">${p.licenseKey || ''}</td>
+                <td><span class="badge badge-green">${p.method}</span></td>
+                <td style="font-weight:800;color:#34d399">R$ ${Number(p.amount || 0).toFixed(2)}</td>
+                <td style="color:var(--muted);font-size:12px">${p.notes || ''}</td>
+                <td><button class="btn btn-dark" onclick="deletePayment('${p.id}')">${ico('trash', 'ico-sm')}</button></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function fillSettings() {
+      const s = state.vendorSettings || {};
+      document.getElementById('sVendorName').value = s.vendorName || '';
+      document.getElementById('sPrefix').value = s.keyPrefix || 'OMNI';
+      document.getElementById('sPixKey').value = s.pixKey || '';
+      document.getElementById('sCity').value = s.merchantCity || '';
+      document.getElementById('sWhats').value = s.supportWhatsApp || '';
+      document.getElementById('sGrace').value = s.graceDays ?? 0;
+      document.getElementById('sTrustDays').value = s.manualUnlockDefaultDays ?? 5;
+      document.getElementById('sGlobalNotice').value = s.globalBroadcastNotice || '';
+      document.getElementById('sMode').value = s.connectionMode || 'direct';
+      document.getElementById('sServerUrl').value = s.serverPublicUrl || 'http://localhost:4000';
+      document.getElementById('sSupaUrl').value = s.supabaseUrl || '';
+      document.getElementById('sSupaKey').value = s.supabaseAnonKey || '';
+      document.getElementById('apProvider').value = s.autoPaymentProvider || 'none';
+      document.getElementById('apMpToken').value = s.mercadoPagoAccessToken || '';
+      document.getElementById('webhookUrlPreview').textContent =
+        'POST ' + (s.serverPublicUrl || 'http://localhost:4000').replace(/\/$/, '') + '/api/webhooks/payment';
+      toggleCloudFields();
+    }
+
+    async function createLicense(e) {
+      e.preventDefault();
+      const payload = {
+        companyName: document.getElementById('fCompany').value,
+        ownerName: document.getElementById('fOwner').value,
+        phone: document.getElementById('fPhone').value,
+        email: document.getElementById('fEmail').value,
+        monthlyPrice: Number(document.getElementById('fPrice').value || 149.9),
+        days: Number(document.getElementById('fDays').value || 30),
+        maxMachines: Number(document.getElementById('fMaxMachines').value || 1),
+        clientNotice: document.getElementById('fNotice').value,
+        allowMultiCompany: document.getElementById('fMultiComp').checked,
+        registerInitialPayment: document.getElementById('fInitialPaid').checked
+      };
+      const res = await fetch('/api/admin/licenses', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      document.getElementById('createForm').reset();
+      document.getElementById('fPrice').value = '149.90';
+      await loadData();
+      showToast('Chave gerada com sucesso: ' + data.license.key);
+    }
+
+    async function confirmPayment(id, defaultPrice) {
+      await patchLic(
+        id,
+        { action: 'confirm_payment', days: 30, amount: defaultPrice, method: 'PIX Confirmado' },
+        'Pagamento registrado (+30 dias) e cliente DESTRAVADO automaticamente!'
+      );
+    }
+
+    async function manualUnlock(id, trustDays) {
+      await patchLic(
+        id,
+        { action: 'manual_unlock_now', days: trustDays },
+        `Cliente DESTRAVADO na hora por +${trustDays} dias (em confiança, sem lançar pagamento)!`
+      );
+    }
+
+    async function patchLic(id, body, msg = 'Atualizado!') {
+      await fetch('/api/admin/licenses/' + id, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      await loadData();
+      showToast(msg);
+    }
+
+    function openEditModal(id) {
+      const lic = state.licenses.find(l => l.id === id);
+      if (!lic) return;
+      document.getElementById('eId').value = lic.id;
+      document.getElementById('eCompany').value = lic.companyName || '';
+      document.getElementById('eOwner').value = lic.ownerName || '';
+      document.getElementById('ePhone').value = lic.phone || '';
+      document.getElementById('eEmail').value = lic.email || '';
+      document.getElementById('ePrice').value = lic.monthlyPrice ?? 149.9;
+      document.getElementById('eExpires').value = lic.expiresAt ? lic.expiresAt.slice(0, 10) : '';
+      document.getElementById('eMaxMachines').value = lic.maxMachines || 1;
+      document.getElementById('ePlan').value = lic.planName || '';
+      document.getElementById('eNotice').value = lic.clientNotice || '';
+      document.getElementById('eNotes').value = lic.notes || '';
+      document.getElementById('eMulti').checked = Boolean(lic.allowMultiCompany);
+      document.getElementById('eLifetime').checked = Boolean(lic.isLifetime);
+      document.getElementById('editModal').style.display = 'flex';
+    }
+
+    function closeEditModal() {
+      document.getElementById('editModal').style.display = 'none';
+    }
+
+    async function saveEditModal() {
+      const id = document.getElementById('eId').value;
+      const expVal = document.getElementById('eExpires').value;
+      await patchLic(
+        id,
+        {
+          action: 'edit_details',
+          companyName: document.getElementById('eCompany').value,
+          ownerName: document.getElementById('eOwner').value,
+          phone: document.getElementById('ePhone').value,
+          email: document.getElementById('eEmail').value,
+          monthlyPrice: Number(document.getElementById('ePrice').value || 0),
+          expiresAt: expVal ? expVal + 'T23:59:59.000Z' : undefined,
+          maxMachines: Number(document.getElementById('eMaxMachines').value || 1),
+          planName: document.getElementById('ePlan').value,
+          clientNotice: document.getElementById('eNotice').value,
+          notes: document.getElementById('eNotes').value,
+          allowMultiCompany: document.getElementById('eMulti').checked,
+          isLifetime: document.getElementById('eLifetime').checked
+        },
+        'Dados e permissões do cliente atualizados!'
+      );
+      closeEditModal();
+    }
+
+    async function regenerateKeyFromModal() {
+      const id = document.getElementById('eId').value;
+      if (!confirm('Gerar uma nova chave serial? A chave antiga deixará de funcionar imediatamente.')) return;
+      await patchLic(id, { action: 'regenerate_key' }, 'Nova chave serial gerada!');
+      closeEditModal();
+    }
+
+    function sendWhatsAppToClient(id) {
+      const lic = state.licenses.find(l => l.id === id);
+      if (!lic) return;
+      const digits = String(lic.phone || '').replace(/\D/g, '');
+      const s = state.vendorSettings || {};
+      const msg = !lic.valid
+        ? `Olá, *${lic.ownerName || lic.companyName}*! Notamos que a licença do sistema da *${lic.companyName}* encontra-se pendente/vencida.\n\n- Valor: *R$ ${Number(lic.monthlyPrice || 0).toFixed(2)}*\n- Chave PIX: *${s.pixKey || ''}*\n\nAssim que realizar o pagamento, seu acesso é liberado na hora!`
+        : `Olá, *${lic.ownerName || lic.companyName}*! Aqui estão os dados da sua licença ativa da *${lic.companyName}*:\n\n- Chave de Ativação: *${lic.key}*\n- Vencimento: *${new Date(lic.expiresAt).toLocaleDateString('pt-BR')}*\n\nQualquer dúvida estamos à disposição!`;
+
+      if (!digits) {
+        navigator.clipboard.writeText(msg);
+        showToast('Cliente sem telefone cadastrado — copiei a mensagem pronta!');
+        return;
+      }
+      window.open(`https://wa.me/${digits}?text=${encodeURIComponent(msg)}`, '_blank');
+    }
+
+    async function deleteLic(id) {
+      if (!confirm('Excluir esta licença permanentemente?')) return;
+      await fetch('/api/admin/licenses/' + id, { method: 'DELETE' });
+      await loadData();
+      showToast('Licença excluída.');
+    }
+
+    async function deletePayment(id) {
+      if (!confirm('Remover este lançamento do extrato?')) return;
+      await fetch('/api/admin/payments/' + id, { method: 'DELETE' });
+      await loadData();
+    }
+
+    function exportPaymentsCsv() {
+      const rows = [['Data', 'Empresa', 'Chave', 'Metodo', 'Valor', 'Observacoes']];
+      (state.payments || []).forEach(p => {
+        rows.push([
+          new Date(p.paidAt).toLocaleString('pt-BR'),
+          `"${(p.companyName || '').replace(/"/g, '""')}"`,
+          p.licenseKey || '',
+          `"${p.method || ''}"`,
+          Number(p.amount || 0).toFixed(2),
+          `"${(p.notes || '').replace(/"/g, '""')}"`
+        ]);
+      });
+      const csv = rows.map(r => r.join(';')).join('\n');
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'extrato-mensalidades-omnibot.csv';
+      a.click();
+    }
+
+    async function saveSettings() {
+      const payload = {
+        vendorName: document.getElementById('sVendorName').value,
+        keyPrefix: document.getElementById('sPrefix').value || 'OMNI',
+        pixKey: document.getElementById('sPixKey').value,
+        merchantCity: document.getElementById('sCity').value,
+        supportWhatsApp: document.getElementById('sWhats').value,
+        graceDays: Number(document.getElementById('sGrace').value || 0),
+        manualUnlockDefaultDays: Number(document.getElementById('sTrustDays').value || 5),
+        globalBroadcastNotice: document.getElementById('sGlobalNotice').value,
+        connectionMode: document.getElementById('sMode').value,
+        serverPublicUrl: document.getElementById('sServerUrl').value,
+        supabaseUrl: document.getElementById('sSupaUrl').value,
+        supabaseAnonKey: document.getElementById('sSupaKey').value,
+        autoPaymentProvider: document.getElementById('apProvider').value,
+        mercadoPagoAccessToken: document.getElementById('apMpToken').value
+      };
+      const res = await fetch('/api/admin/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      await loadData();
+      showToast(data.updatedClientCfg
+        ? 'Salvo e aplicado automaticamente na pasta Versao-Cliente!'
+        : 'Configurações salvas!');
+    }
+
+    async function syncAllSupabase() {
+      await saveSettings();
+      const res = await fetch('/api/admin/sync-supabase', { method: 'POST' });
+      const data = await res.json();
+      showToast(`Sincronizadas ${data.syncedCount} de ${data.total} licenças no Supabase!`);
+    }
+
+    function copyText(txt, feedback) {
+      navigator.clipboard.writeText(txt);
+      showToast(feedback);
+    }
+
+    initStaticIcons();
+    loadData();
+    setInterval(loadData, 8000);
+  </script>
+</body>
+</html>

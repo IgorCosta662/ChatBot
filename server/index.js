@@ -38,6 +38,18 @@ import {
 } from './botCommands.js';
 import { generatePixCharge } from './pixGenerator.js';
 import { executeCampaignById, startCampaignScheduler } from './campaignScheduler.js';
+import {
+  DEFAULT_BOOKING_CONFIG,
+  getDayScheduleSlots,
+  formatDatePtBr,
+  formatLocalDateISO
+} from './bookingEngine.js';
+import {
+  getLicenseState,
+  isSystemLicensed,
+  refreshLicenseVerification,
+  startLicenseHeartbeat
+} from './licenseGuard.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -59,9 +71,52 @@ function buildBootstrapPayload(companyId = null) {
     whatsappStates: getAllWhatsAppQrStates(),
     companyTemplates: COMPANY_NICHE_TEMPLATES,
     telegramStatus: getTelegramStatus(cid),
-    whatsappQrState: getWhatsAppQrState(cid)
+    whatsappQrState: getWhatsAppQrState(cid),
+    licenseState: getLicenseState()
   };
 }
+
+// ============================================================================
+// 0. LICENCIAMENTO & TRAVA MENSAL AUTOMÁTICA (MODO CLIENTE)
+// ============================================================================
+app.get('/api/license/status', (req, res) => {
+  res.json(getLicenseState());
+});
+
+app.post('/api/license/activate', async (req, res) => {
+  const state = await refreshLicenseVerification(req.body?.licenseKey || '');
+  res.json({
+    ...state,
+    bootstrap: buildBootstrapPayload()
+  });
+});
+
+app.post('/api/license/reverify', async (req, res) => {
+  const state = await refreshLicenseVerification(null);
+  res.json({
+    ...state,
+    bootstrap: buildBootstrapPayload()
+  });
+});
+
+// Middleware de bloqueio de API quando a assinatura está vencida/bloqueada na versão Cliente
+app.use('/api', (req, res, next) => {
+  if (
+    req.path === '/bootstrap' ||
+    req.path === '/inbox' ||
+    req.path.startsWith('/license')
+  ) {
+    return next();
+  }
+  if (!isSystemLicensed()) {
+    return res.status(402).json({
+      error: 'Assinatura mensal vencida ou bloqueada.',
+      licenseLocked: true,
+      licenseState: getLicenseState()
+    });
+  }
+  next();
+});
 
 // ============================================================================
 // 1. BOOTSTRAP, MULTI-EMPRESAS & SETTINGS
@@ -515,7 +570,8 @@ app.get('/api/inbox', (req, res) => {
     inbox: db.inbox,
     leads: db.leads,
     whatsappQrState: getWhatsAppQrState(),
-    whatsappStates: getAllWhatsAppQrStates()
+    whatsappStates: getAllWhatsAppQrStates(),
+    licenseState: getLicenseState()
   });
 });
 
@@ -1055,6 +1111,119 @@ app.delete('/api/specific-messages/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// ============================================================================
+// 7D. AGENDA INTELIGENTE DE CONSULTAS, ATENDIMENTOS, HORÁRIOS LIVRES & LEMBRETES
+// ============================================================================
+app.put('/api/booking/config', (req, res) => {
+  const db = getDb();
+  db.bookingConfig = {
+    ...DEFAULT_BOOKING_CONFIG,
+    ...(db.bookingConfig || {}),
+    ...(req.body || {})
+  };
+  saveDb();
+  res.json({ bookingConfig: db.bookingConfig });
+});
+
+app.get('/api/appointments/slots', (req, res) => {
+  const db = getDb();
+  const date = String(req.query.date || formatLocalDateISO());
+  const professional = String(req.query.professional || '');
+  res.json(getDayScheduleSlots(db, date, professional));
+});
+
+app.post('/api/appointments', (req, res) => {
+  const db = getDb();
+  db.appointments = db.appointments || [];
+
+  const date = req.body.date || formatLocalDateISO();
+  const time = req.body.time || '14:00';
+  const professional =
+    req.body.professional ||
+    db.bookingConfig?.professionals?.[0]?.name ||
+    'Agenda Principal';
+
+  // Verifica conflito de horário (exceto quando editando o próprio agendamento)
+  const conflict = db.appointments.find(
+    a =>
+      a.id !== req.body.id &&
+      a.status !== 'Cancelado' &&
+      a.date === date &&
+      a.time === time &&
+      (!a.professional || a.professional === professional)
+  );
+  if (conflict) {
+    return res.status(400).json({
+      error: `Este horário (${time}) já está reservado para ${conflict.customerName} com ${professional}.`
+    });
+  }
+
+  const slot = `${formatDatePtBr(date)} às ${time}`;
+  const item = {
+    id: req.body.id || `apt-${Date.now()}`,
+    customerName: req.body.customerName || 'Cliente',
+    customerPhone: req.body.customerPhone || '',
+    serviceName:
+      req.body.serviceName ||
+      db.bookingConfig?.bookingLabel ||
+      'Atendimento / Consulta',
+    professional,
+    price: Number(req.body.price ?? 0),
+    date,
+    time,
+    slot,
+    notes: req.body.notes || '',
+    status: req.body.status || 'Confirmado',
+    createdAt: req.body.createdAt || new Date().toISOString()
+  };
+
+  const idx = db.appointments.findIndex(a => a.id === item.id);
+  if (idx >= 0) db.appointments[idx] = item;
+  else db.appointments.unshift(item);
+
+  saveDb();
+  res.json(item);
+});
+
+app.patch('/api/appointments/:id', (req, res) => {
+  const db = getDb();
+  const apt = (db.appointments || []).find(a => a.id === req.params.id);
+  if (!apt) return res.status(404).json({ error: 'Agendamento não encontrado.' });
+
+  Object.assign(apt, req.body);
+  if (apt.date && apt.time) {
+    apt.slot = `${formatDatePtBr(apt.date)} às ${apt.time}`;
+  }
+  saveDb();
+  res.json(apt);
+});
+
+app.post('/api/appointments/:id/remind', async (req, res) => {
+  const db = getDb();
+  const apt = (db.appointments || []).find(a => a.id === req.params.id);
+  if (!apt) return res.status(404).json({ error: 'Agendamento não encontrado.' });
+
+  const phone = String(apt.customerPhone || '').replace(/\D/g, '');
+  if (!phone) {
+    return res.status(400).json({
+      error: 'Este agendamento não possui telefone de WhatsApp cadastrado.'
+    });
+  }
+
+  const company = db.settings?.companyName || 'Nossa Empresa';
+  const attendant = db.humanProfile?.attendantName || 'Atendimento';
+  const msg = `Olá, *${apt.customerName}*! Aqui é ${attendant}, da *${company}*. Passando para confirmar seu agendamento de *${apt.serviceName || 'atendimento'}* marcado para *${apt.slot}* (${apt.professional || 'Equipe'}). Podemos confirmar sua presença?`;
+
+  try {
+    await sendWhatsAppQrMessage(phone, msg, true);
+    apt.remindedAt = new Date().toISOString();
+    saveDb();
+    res.json({ ok: true, message: 'Lembrete enviado no WhatsApp com sucesso!' });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 app.delete('/api/appointments/:id', (req, res) => {
   const db = getDb();
   db.appointments = (db.appointments || []).filter(a => a.id !== req.params.id);
@@ -1112,8 +1281,10 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-app.listen(PORT, () => {
-  console.log(`\n OmniBot Studio Multi-Empresas rodando em http://localhost:${PORT}`);
+app.listen(PORT, async () => {
+  console.log(`\n OmniBot Studio rodando em http://localhost:${PORT}`);
+  await refreshLicenseVerification().catch(() => {});
+  startLicenseHeartbeat();
   syncAllTelegramBots();
   autoResumeWhatsAppIfSaved();
   startCampaignScheduler();

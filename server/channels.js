@@ -6,6 +6,8 @@ import {
   generateHumanAttendantReply,
   findRelevantCatalogImage
 } from './humanAttendantEngine.js';
+import { tryHandleSmartBooking } from './bookingEngine.js';
+import { isSystemLicensed } from './licenseGuard.js';
 
 // Mapa de bots Telegram simultâneos por empresa
 const telegramManagers = new Map();
@@ -109,7 +111,8 @@ export async function handleIncomingChannelMessage({
   if (channel === 'instagram') isChannelAuto = db.channels?.instagram?.autoReplyEnabled !== false;
   if (channel === 'telegram') isChannelAuto = db.channels?.telegram?.autoReplyEnabled !== false;
 
-  if (thread.status === 'human' || !isGlobalAuto || !isChannelAuto) {
+  // Se a licença mensal estiver vencida ou bloqueada, registra no Inbox mas PAUSA todas as respostas automáticas!
+  if (!isSystemLicensed() || thread.status === 'human' || !isGlobalAuto || !isChannelAuto) {
     saveDb(cid);
     return {
       repliedByBot: false,
@@ -230,12 +233,24 @@ export async function handleIncomingChannelMessage({
   const isFirstCustMsg = thread.messages.filter(m => m.sender === 'customer').length <= 1;
   const productImageUrl = findRelevantCatalogImage(db, text);
 
+  // Verifica se é pedido direto de marcação de consulta/horário (salva na Agenda em qualquer provedor de IA!)
+  const directBookingReply = await tryHandleSmartBooking({
+    db,
+    userMessage: text,
+    customerName: thread.customerName,
+    customerContact: thread.customerContact
+  });
+
   let replyText = '';
-  if ((db.settings.activeProvider || 'local') === 'local') {
+  if (directBookingReply) {
+    replyText = directBookingReply;
+    db.analytics.byProvider.local = (db.analytics.byProvider.local || 0) + 1;
+  } else if ((db.settings.activeProvider || 'local') === 'local') {
     replyText = await generateHumanAttendantReply({
       db,
       userMessage: text,
       customerName: thread.customerName,
+      customerContact: thread.customerContact,
       ragDocs,
       isFirstInteraction: isFirstCustMsg,
       channel

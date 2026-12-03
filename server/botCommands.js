@@ -168,7 +168,7 @@ export async function tryHandleChatBotCommand(rawText = '', companyId = null) {
   ) {
     await toggleBotsState({ target: 'all', enabled: false, companyId: cid });
     return formatStatusTable(
-      '⏸️ **Respostas automáticas pausadas nesta empresa!**',
+      '**Respostas automáticas pausadas nesta empresa!**',
       cid
     );
   }
@@ -229,7 +229,7 @@ export async function tryHandleChatBotCommand(rawText = '', companyId = null) {
 
 function formatStatusTable(headerTitle, companyId = null) {
   const s = buildBotsSummary(companyId);
-  const onOff = v => (v && s.globalAutoReply ? ' Automático ATIVO' : '⏸️ Pausado');
+  const onOff = v => (v && s.globalAutoReply ? 'Automático ATIVO' : 'Pausado');
 
   return `${headerTitle} (**${s.companyName}**)
 

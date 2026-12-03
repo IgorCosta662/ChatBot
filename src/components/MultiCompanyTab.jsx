@@ -17,10 +17,20 @@ import {
   GraduationCap,
   FilePlus2,
   Dumbbell,
-  Monitor
+  Monitor,
+  Scissors,
+  Heart,
+  Wrench,
+  Home,
+  Calendar
 } from 'lucide-react';
 
 const TEMPLATE_ICONS = {
+  clinica: Stethoscope,
+  barbearia_estetica: Scissors,
+  petshop: Heart,
+  oficina: Wrench,
+  imobiliaria: Home,
   suplementos: Dumbbell,
   informatica: Monitor,
   loja: Store,
@@ -423,8 +433,8 @@ export default function MultiCompanyTab({
                     Selecionar & Configurar <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 ) : (
-                  <span className="flex-1 py-2 px-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold text-center">
-                    ✓ Painel focado nesta empresa
+                  <span className="flex-1 py-2 px-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold flex items-center justify-center gap-1.5">
+                    <Check className="w-3.5 h-3.5" /> Painel focado nesta empresa
                   </span>
                 )}
 
@@ -438,6 +448,18 @@ export default function MultiCompanyTab({
                   title="Editar Catálogo e PIX desta empresa"
                 >
                   <ShoppingBag className="w-3.5 h-3.5 text-emerald-400" /> Catálogo & PIX
+                </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!isCurrent) await onSelectCompany(comp.id);
+                    onNavigate?.('agenda');
+                  }}
+                  className="py-2 px-3 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-700 text-xs font-semibold flex items-center gap-1"
+                  title="Abrir Agenda de Consultas e Atendimentos desta empresa"
+                >
+                  <Calendar className="w-3.5 h-3.5 text-amber-400" /> Agenda
                 </button>
 
                 <button

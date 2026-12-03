@@ -1,0 +1,10 @@
+{
+  "name": "omnibot-painel-admin-licencas",
+  "version": "1.0.0",
+  "description": "Painel Mestre do Vendedor - Gerador e Bloqueador Mensal de Licencas",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js --open",
+    "headless": "node server.js"
+  }
+}

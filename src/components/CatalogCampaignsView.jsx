@@ -374,9 +374,9 @@ export default function CatalogCampaignsView({
                     className="w-full mt-1 px-3 py-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-700 text-sm"
                   >
                     <option value="Disponível">Disponível</option>
-                    <option value="Últimas unidades!">🔥 Últimas unidades!</option>
-                    <option value="Últimas vagas da semana!">🔥 Últimas vagas da semana!</option>
-                    <option value="Promoção somente hoje!">⚡ Promoção somente hoje!</option>
+                    <option value="Últimas unidades!">Últimas unidades!</option>
+                    <option value="Últimas vagas da semana!">Últimas vagas da semana!</option>
+                    <option value="Promoção somente hoje!">Promoção somente hoje!</option>
                     <option value="Sob encomenda">Sob encomenda</option>
                   </select>
                 </div>

@@ -1,0 +1,11 @@
+{
+  "enforceLicense": true,
+  "allowMultiCompany": false,
+  "connectionMode": "direct",
+  "licenseServerUrl": "http://localhost:4000",
+  "supabaseUrl": "",
+  "supabaseAnonKey": "",
+  "vendorName": "OmniBot Sistemas & IA",
+  "supportWhatsApp": "5511999999999",
+  "vendorPixKey": "seu-pix@email.com.br"
+}

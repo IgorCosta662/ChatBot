@@ -1,0 +1,54 @@
+{
+  "vendorSettings": {
+    "vendorName": "OmniBot Sistemas & IA",
+    "keyPrefix": "OMNI",
+    "pixKey": "seu-pix@email.com.br",
+    "merchantCity": "SAO PAULO",
+    "supportWhatsApp": "5511999999999",
+    "graceDays": 0,
+    "manualUnlockDefaultDays": 5,
+    "globalBroadcastNotice": "",
+    "connectionMode": "direct",
+    "serverPublicUrl": "http://localhost:4000",
+    "supabaseUrl": "",
+    "supabaseAnonKey": "",
+    "autoPaymentProvider": "none",
+    "mercadoPagoAccessToken": "",
+    "asaasApiKey": "",
+    "asaasEnvironment": "production",
+    "sharedSecret": "e1fd508cdb0251aabf08a02db810a532"
+  },
+  "licenses": [
+    {
+      "id": "lic-demo-1",
+      "key": "OMNI-TEST-2026-VIP1",
+      "companyName": "Cliente Demonstração (Teste no Seu PC)",
+      "ownerName": "Cliente Teste",
+      "email": "",
+      "phone": "5511999990000",
+      "planName": "Plano Mensal Completo",
+      "monthlyPrice": 149.9,
+      "billingCycleDays": 30,
+      "isLifetime": false,
+      "allowMultiCompany": false,
+      "maxMachines": 1,
+      "machines": [
+        {
+          "hwid": "PC-393F861E8C",
+          "machineName": "DESKTOP-C5O1HRB",
+          "activatedAt": "2026-12-03T17:03:39.691Z",
+          "lastSeenAt": "2026-12-03T17:22:17.126Z"
+        }
+      ],
+      "status": "active",
+      "trustUnlockUntil": null,
+      "expiresAt": "2027-01-02T17:21:00.123Z",
+      "clientNotice": "",
+      "pendingCharge": null,
+      "lastCheckAt": "2026-12-03T17:22:17.126Z",
+      "notes": "Chave pronta para você testar a ativação e o bloqueio agora mesmo!",
+      "createdAt": "2026-12-03T17:03:39.691Z"
+    }
+  ],
+  "payments": []
+}

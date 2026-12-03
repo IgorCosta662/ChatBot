@@ -45,7 +45,8 @@ export default function AdminSettingsView({
   onDeleteCompany,
   onNavigate
 }) {
-  const [tab, setTab] = useState('companies'); // 'companies' | 'company' | 'messages' | 'objections' | 'ai' | 'analytics'
+  const canMultiCompany = db.licenseState?.allowMultiCompany !== false;
+  const [tab, setTab] = useState(canMultiCompany ? 'companies' : 'company');
   const [form, setForm] = useState(db.settings || {});
   const [hp, setHp] = useState({
     companyName: db.settings?.companyName || 'Sua Empresa Tech',
@@ -158,11 +159,15 @@ export default function AdminSettingsView({
 
       <div className="flex flex-wrap gap-1.5 bg-slate-200 dark:bg-slate-900 p-1.5 rounded-2xl border border-slate-300 dark:border-slate-800 text-xs font-semibold">
         {[
-          {
-            id: 'companies',
-            label: `Minhas Empresas / Lojas (${db.companies?.length || 1})`,
-            icon: Layers
-          },
+          ...(canMultiCompany
+            ? [
+                {
+                  id: 'companies',
+                  label: `Minhas Empresas / Lojas (${db.companies?.length || 1})`,
+                  icon: Layers
+                }
+              ]
+            : []),
           { id: 'company', label: 'Perfil desta Empresa & Closer', icon: Building2 },
           {
             id: 'messages',

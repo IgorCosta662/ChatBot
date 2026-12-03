@@ -1,0 +1,12 @@
+{
+  "activeCompanyId": "comp-main",
+  "companies": [
+    {
+      "id": "comp-main",
+      "name": "Sua Empresa Tech",
+      "niche": "Produtos, Serviços & Atendimento Digital",
+      "color": "#10b981",
+      "createdAt": "2026-12-03T17:05:18.391Z"
+    }
+  ]
+}

@@ -16,13 +16,16 @@ import {
   LayoutGrid,
   GitBranch,
   Building2,
-  Plus
+  Plus,
+  Calendar,
+  Bell
 } from 'lucide-react';
 import ChatStudioView from './components/ChatStudioView.jsx';
 import BotsControlCenterView from './components/BotsControlCenterView.jsx';
 import MultiScreenMonitorView from './components/MultiScreenMonitorView.jsx';
 import ManyChatStudioView from './components/ManyChatStudioView.jsx';
 import CatalogCampaignsView from './components/CatalogCampaignsView.jsx';
+import AppointmentsAgendaView from './components/AppointmentsAgendaView.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import PersonasPromptsView from './components/PersonasPromptsView.jsx';
 import KnowledgeFlowsView from './components/KnowledgeFlowsView.jsx';
@@ -30,6 +33,7 @@ import OmnichannelInboxView from './components/OmnichannelInboxView.jsx';
 import WidgetChannelsView from './components/WidgetChannelsView.jsx';
 import WhatsAppManagerView from './components/WhatsAppManagerView.jsx';
 import AdminSettingsView from './components/AdminSettingsView.jsx';
+import LicenseLockScreen from './components/LicenseLockScreen.jsx';
 
 export default function App() {
   const [db, setDb] = useState(null);
@@ -83,7 +87,8 @@ export default function App() {
               inbox: data.inbox,
               leads: data.leads,
               ...(data.whatsappQrState ? { whatsappQrState: data.whatsappQrState } : {}),
-              ...(data.whatsappStates ? { whatsappStates: data.whatsappStates } : {})
+              ...(data.whatsappStates ? { whatsappStates: data.whatsappStates } : {}),
+              ...(data.licenseState ? { licenseState: data.licenseState } : {})
             }
           : prev
       );
@@ -92,7 +97,7 @@ export default function App() {
 
   useEffect(() => {
     fetchBootstrap();
-    // Atualiza o Inbox Omnichannel e Multi-Telas a cada 2.5s em tempo real!
+    // Atualiza o Inbox Omnichannel, Multi-Telas e Status de Licença a cada 2.5s em tempo real!
     const interval = setInterval(refreshInboxFast, 2500);
     return () => clearInterval(interval);
   }, []);
@@ -105,6 +110,31 @@ export default function App() {
         </div>
         <p className="text-sm text-slate-400">Inicializando OmniBot Studio...</p>
       </div>
+    );
+  }
+
+  // SE FOR A VERSÃO DO CLIENTE E A LICENÇA ESTIVER VENCIDA, BLOQUEADA OU NÃO ATIVADA -> TRAVA A TELA!
+  if (db.licenseState?.enforced && !db.licenseState?.valid) {
+    return (
+      <LicenseLockScreen
+        licenseState={db.licenseState}
+        onActivate={async licenseKey => {
+          const r = await fetch('/api/license/activate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ licenseKey })
+          });
+          const data = await r.json();
+          if (data.bootstrap) setDb(data.bootstrap);
+          return data;
+        }}
+        onReverify={async () => {
+          const r = await fetch('/api/license/reverify', { method: 'POST' });
+          const data = await r.json();
+          if (data.bootstrap) setDb(data.bootstrap);
+          return data;
+        }}
+      />
     );
   }
 
@@ -382,6 +412,14 @@ export default function App() {
     },
     { id: 'manychat', label: 'ManyChat', icon: GitBranch },
     { id: 'sales', label: 'Vendas & PIX', icon: ShoppingBag },
+    {
+      id: 'agenda',
+      label: 'Agenda',
+      icon: Calendar,
+      badge: (db.appointments || []).filter(
+        a => a.status !== 'Cancelado' && a.status !== 'Concluído'
+      ).length
+    },
     { id: 'inbox', label: 'Inbox & CRM', icon: Inbox, badge: totalUnreadInbox },
     { id: 'personas', label: 'Agentes', icon: Sparkles },
     { id: 'knowledge', label: 'Base RAG', icon: BookOpen },
@@ -468,8 +506,24 @@ export default function App() {
         onCreateConversation={() => handleCreateConversation()}
       />
 
-      {/* CONTEÚDO DA VIEW ATIVA + BARRA DE SELEÇÃO RÁPIDA DE EMPRESA */}
+      {/* CONTEÚDO DA VIEW ATIVA + BARRA DE AVISO DO ADMIN / SELEÇÃO DE EMPRESA */}
       <main className="flex-1 h-full flex flex-col overflow-hidden">
+        {db.licenseState?.enforced &&
+          (db.licenseState?.clientNotice ||
+            (db.licenseState?.daysLeft <= 3 && !db.licenseState?.inTrustOverride && db.licenseState?.status !== 'lifetime')) && (
+            <div className="px-4 py-1.5 bg-amber-500/15 border-b border-amber-500/30 text-amber-200 text-xs font-semibold flex items-center justify-between gap-3 shrink-0">
+              <span className="flex items-center gap-1.5">
+                <Bell className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                {db.licenseState.clientNotice || `Atenção: Sua assinatura vence em ${Math.max(0, db.licenseState.daysLeft)} dia(s). Evite interrupção dos robôs!`}
+              </span>
+              {db.licenseState.inTrustOverride && (
+                <span className="px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 text-[10px] font-bold">
+                  Liberação Temporária Ativa
+                </span>
+              )}
+            </div>
+          )}
+        {db.licenseState?.allowMultiCompany !== false && (
         <header className="h-11 shrink-0 px-4 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="hidden sm:inline-flex items-center gap-1 text-slate-400 font-medium">
@@ -507,6 +561,7 @@ export default function App() {
             </span>
           </div>
         </header>
+        )}
 
         <div key={db.activeCompanyId || 'comp-main'} className="flex-1 overflow-hidden">
         {activeNav === 'studio' && (
@@ -641,6 +696,51 @@ export default function App() {
               await fetch(`/api/campaigns/${id}`, { method: 'DELETE' });
               fetchBootstrap();
             }}
+          />
+        )}
+
+        {activeNav === 'agenda' && (
+          <AppointmentsAgendaView
+            db={db}
+            onSaveBookingConfig={async bookingCfg => {
+              await fetch('/api/booking/config', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(bookingCfg)
+              });
+              fetchBootstrap();
+            }}
+            onSaveAppointment={async apt => {
+              const res = await fetch('/api/appointments', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(apt)
+              });
+              const data = await res.json();
+              if (res.ok) fetchBootstrap();
+              return data;
+            }}
+            onUpdateAppointment={async (id, patch) => {
+              await fetch(`/api/appointments/${id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(patch)
+              });
+              fetchBootstrap();
+            }}
+            onRemindAppointment={async id => {
+              const res = await fetch(`/api/appointments/${id}/remind`, {
+                method: 'POST'
+              });
+              const data = await res.json();
+              if (res.ok) fetchBootstrap();
+              return data;
+            }}
+            onDeleteAppointment={async id => {
+              await fetch(`/api/appointments/${id}`, { method: 'DELETE' });
+              fetchBootstrap();
+            }}
+            onSimulateBooking={handleSimulateIncoming}
           />
         )}
 

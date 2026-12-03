@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { COMPANY_NICHE_TEMPLATES } from './companyTemplates.js';
+import { DEFAULT_BOOKING_CONFIG } from './bookingEngine.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -594,7 +595,7 @@ Como posso ajudar você hoje? Digite **`/`** no campo de mensagem para abrir os 
     followUpMessage: 'Oi, {{cliente}}, tudo bem? Aqui é {{atendente}} da **{{empresa}}**. Vi que conversamos há pouco — ficou alguma dúvida para a gente finalizar hoje com condição especial?',
     postSaleMessage: 'Pagamento confirmado, {{cliente}}! Muito obrigado pela confiança na **{{empresa}}**! Já estou liberando tudo para você agora mesmo!',
     farewellMessage: 'Por nada, {{cliente}}! Foi um prazer atender você! Qualquer coisa que precisar, {{atendente}} e toda a equipe da **{{empresa}}** estamos por aqui!',
-    fallbackHumanReply: '{{saudacao}}, {{cliente}}! Aqui é {{atendente}}, da **{{empresa}}**! Como posso te ajudar agora?\n\n1️⃣ Ver **produtos, planos e valores**\n2️⃣ Tirar uma **dúvida rápida**\n3️⃣ **Agendar horário** ou pedir **PIX com desconto**',
+    fallbackHumanReply: '{{saudacao}}, {{cliente}}! Aqui é {{atendente}}, da **{{empresa}}**! Como posso te ajudar agora?\n\n[1] Ver **produtos, planos e valores**\n[2] Tirar uma **dúvida rápida**\n[3] **Agendar horário** ou pedir **PIX com desconto**',
     objectionScripts: {
       tooExpensive: 'Entendo perfeitamente, {{cliente}}! Mas o retorno que você tem logo nos primeiros dias já supera esse valor! E para você fechar hoje aqui na **{{empresa}}**, consigo liberar **10% OFF especial no PIX** ou parcelamento em até 12x. Vamos aproveitar?',
       willThink: 'Claro, {{cliente}}, pensar com calma é ótimo! Só lembrando que nossa condição promocional + 7 dias de garantia total estão liberados hoje. Ficou alguma dúvida específica que eu possa tirar agora?',
@@ -844,6 +845,10 @@ function hydrateCompanyDb(parsed = {}) {
       }
     },
     specificMessages: parsed.specificMessages ?? base.specificMessages,
+    bookingConfig: {
+      ...DEFAULT_BOOKING_CONFIG,
+      ...(parsed.bookingConfig || {})
+    },
     appointments: parsed.appointments ?? base.appointments,
     manychatFlows: parsed.manychatFlows ?? base.manychatFlows,
     botLogs: parsed.botLogs ?? base.botLogs
@@ -1048,6 +1053,13 @@ export function createCompany({
     maxDiscountPercent: tpl.maxDiscountPercent ?? 10,
     welcomeMessage: tpl.welcomeMessage || fresh.humanProfile.welcomeMessage
   };
+
+  fresh.bookingConfig = tpl.bookingConfig
+    ? structuredClone({ ...DEFAULT_BOOKING_CONFIG, ...tpl.bookingConfig })
+    : structuredClone({
+        ...DEFAULT_BOOKING_CONFIG,
+        professionals: [{ id: 'prof-1', name: att, specialty: niche }]
+      });
 
   fresh.categories = Array.isArray(tpl.categories)
     ? [...tpl.categories]

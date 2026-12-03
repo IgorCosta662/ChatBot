@@ -13,6 +13,7 @@ import {
   buildHumanCompanyContext,
   generateHumanAttendantReply
 } from './humanAttendantEngine.js';
+import { buildBookingContextForLLM } from './bookingEngine.js';
 
 function buildSystemContext({ companyId, persona, ragDocs, flowsMatched, attachmentsText }) {
   const db = getDb(companyId || getActiveCompanyId());
@@ -24,6 +25,8 @@ function buildSystemContext({ companyId, persona, ragDocs, flowsMatched, attachm
   );
 
   parts.push(buildHumanCompanyContext(db));
+  const bookingCtx = buildBookingContextForLLM(db);
+  if (bookingCtx) parts.push(bookingCtx);
 
   if (db.memories && db.memories.length > 0) {
     const memList = db.memories.map(m => `- ${m.fact}`).join('\n');

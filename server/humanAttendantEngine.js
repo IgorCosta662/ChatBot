@@ -1,4 +1,5 @@
 import { generatePixCharge } from './pixGenerator.js';
+import { tryHandleSmartBooking } from './bookingEngine.js';
 
 function getGreetingByHour() {
   const h = new Date().getHours();
@@ -173,16 +174,16 @@ export function formatCatalogShowcase(
     if ((channel === 'studio' || channel === 'widget') && p.imageUrl?.startsWith('http')) {
       lines.push(`![${p.name}](${p.imageUrl})\n`);
     }
-    lines.push(`✨ **${p.name}** _(${p.category || 'Destaque'})_`);
-    lines.push(`💰 Valor: ${renderPriceLine(p)}`);
+    lines.push(`**${p.name}** _(${p.category || 'Destaque'})_`);
+    lines.push(`- **Valor:** ${renderPriceLine(p)}`);
     if (p.stock) {
-      lines.push(`📦 Disponibilidade: **${p.stock}**`);
+      lines.push(`- **Disponibilidade:** **${p.stock}**`);
     }
     if (p.description) {
-      lines.push(`✅ ${p.description}`);
+      lines.push(`- **Detalhes:** ${p.description}`);
     }
     if (p.checkoutUrl) {
-      lines.push(`💳 **Link Direto / Cartão:** ${p.checkoutUrl}`);
+      lines.push(`- **Link Direto / Cartão:** ${p.checkoutUrl}`);
     }
     lines.push(
       isService
@@ -201,11 +202,11 @@ export function formatCatalogShowcase(
           const globalIdx = activeProducts.indexOf(p) + 1;
           const stockTag =
             p.stock && p.stock.toLowerCase() !== 'disponível' && p.stock.toLowerCase() !== 'disponivel'
-              ? ` • 🔥 _${p.stock}_`
+              ? ` • _(${p.stock})_`
               : '';
-          let block = `🔹 **[Opção ${globalIdx}] ${p.name}** — ${renderPriceLine(p)}${stockTag}`;
+          let block = `**[Opção ${globalIdx}] ${p.name}** — ${renderPriceLine(p)}${stockTag}`;
           if (p.description) block += `\n   _${p.description}_`;
-          if (p.checkoutUrl) block += `\n   💳 Cartão: ${p.checkoutUrl}`;
+          if (p.checkoutUrl) block += `\n   Cartão: ${p.checkoutUrl}`;
           return block;
         })
         .join('\n\n');
@@ -215,10 +216,10 @@ export function formatCatalogShowcase(
       );
       const otherHint =
         otherCats.length > 0
-          ? `\n📂 _Outras categorias disponíveis: ${otherCats.join(', ')} (digite **"catálogo completo"** para ver tudo)._`
+          ? `\n_Outras categorias disponíveis: ${otherCats.join(', ')} (digite **"catálogo completo"** para ver tudo)._`
           : '';
 
-      return `${getGreetingByHour()}! Aqui é ${attendant}, da **${company}**! Confira nossas opções na categoria **🏷️ ${filterCategory.toUpperCase()}**:\n\n${catFormatted}${otherHint}\n\n👉 Para fechar agora, me diga o **número da opção** (ex: *"Quero o ${
+      return `${getGreetingByHour()}! Aqui é ${attendant}, da **${company}**! Confira nossas opções na categoria **[${filterCategory.toUpperCase()}]**:\n\n${catFormatted}${otherHint}\n\nPara fechar agora, me diga o **número da opção** (ex: *"Quero o ${
         activeProducts.indexOf(catItems[0]) + 1
       }"*) ou responda **"PIX"**!`;
     }
@@ -236,24 +237,24 @@ export function formatCatalogShowcase(
   for (const [catName, entries] of grouped.entries()) {
     const rows = entries
       .map(({ prod: p, num }) => {
-        const typeBadge = p.itemType === 'service' ? ' 🛠️ _(Serviço)_' : '';
+        const typeBadge = p.itemType === 'service' ? ' _(Serviço)_' : '';
         const stockTag =
           p.stock && p.stock.toLowerCase() !== 'disponível' && p.stock.toLowerCase() !== 'disponivel'
-            ? ` • 🔥 _${p.stock}_`
+            ? ` • _(${p.stock})_`
             : '';
-        let line = `*${num}.* **${p.name}**${typeBadge} — ${renderPriceLine(p)}${stockTag}`;
+        let line = `**[${num}] ${p.name}**${typeBadge} — ${renderPriceLine(p)}${stockTag}`;
         if (p.description) line += `\n   _${p.description}_`;
-        if (p.checkoutUrl) line += `\n   💳 Link: ${p.checkoutUrl}`;
+        if (p.checkoutUrl) line += `\n   Link: ${p.checkoutUrl}`;
         return line;
       })
       .join('\n\n');
 
-    sections.push(`🏷️ **${catName.toUpperCase()}**\n${rows}`);
+    sections.push(`**[${catName.toUpperCase()}]**\n${rows}`);
   }
 
   return `${getGreetingByHour()}! Aqui é ${attendant}, da **${company}**! Confira nosso **Catálogo Oficial dividido por Categorias**:\n\n${sections.join(
     '\n\n━━━━━━━━━━━━━━\n\n'
-  )}\n\n👉 **Para pedir ou agendar agora**, basta responder com o **número do item** (ex: *"Quero o 1"*) ou o nome da categoria! Qual opção te interessou mais?`;
+  )}\n\n**Para pedir ou agendar agora**, basta responder com o **número do item** (ex: *"Quero o 1"*) ou o nome da categoria! Qual opção te interessou mais?`;
 }
 
 /**
@@ -343,7 +344,7 @@ export function tryExecuteManyChatFlow({ db, channel, text = '', customerName = 
           if (Array.isArray(step.buttons) && step.buttons.length > 0) {
             msg +=
               '\n\n' +
-              step.buttons.map((b, i) => `${i + 1}️⃣ ${b}`).join('\n');
+              step.buttons.map((b, i) => `[${i + 1}] ${b}`).join('\n');
           }
           replyBubbles.push(msg);
         }
@@ -375,6 +376,7 @@ export async function generateHumanAttendantReply({
   db,
   userMessage = '',
   customerName = 'Cliente',
+  customerContact = '',
   ragDocs = [],
   isFirstInteraction = false,
   channel = 'whatsapp'
@@ -415,20 +417,31 @@ export async function generateHumanAttendantReply({
     });
 
     const checkoutBlock = chosenProd?.checkoutUrl
-      ? `\n💳 **Prefere pagar no Cartão de Crédito?** Acesse o link seguro:\n${chosenProd.checkoutUrl}\n`
+      ? `\n**Prefere pagar no Cartão de Crédito?** Acesse o link seguro:\n${chosenProd.checkoutUrl}\n`
       : '';
 
     return `Excelente escolha, ${customerName.replace(/^@/, '').split(' ')[0]}! Aqui é ${attendant} da **${company}** e já gerei seu pedido referente a **${
       chosenProd?.name || 'seu pedido'
     }** no valor de **R$ ${finalAmount.toFixed(2)}**:
 
-🔑 **Chave PIX:** \`${pixData.pixKey}\`
+- **Chave PIX:** \`${pixData.pixKey}\`
 
-📋 **PIX Copia e Cola Oficial:**
+- **PIX Copia e Cola Oficial:**
 \`\`\`text
 ${pixData.pixCopyPaste}
 \`\`\`${checkoutBlock}
 Assim que concluir o pagamento, me envie o comprovante por aqui que eu já confirmo e libero tudo para você imediatamente!`;
+  }
+
+  // 1B) Sistema Inteligente de Marcação de Consultas, Horários e Atendimentos (com verificação real de agenda!)
+  const smartBookingReply = await tryHandleSmartBooking({
+    db,
+    userMessage: msg,
+    customerName,
+    customerContact
+  });
+  if (smartBookingReply) {
+    return smartBookingReply;
   }
 
   // 2) Consulta de Catálogo Completo, Categoria Específica (ex: Whey, Peças, Serviços) ou Produto Individual!
@@ -529,55 +542,17 @@ Assim que concluir o pagamento, me envie o comprovante por aqui que eu já confi
     return interpolateCompanyVars(tpl, { db, customerName });
   }
 
-  // 6) Agendamento Automático de Horário / Serviço / Consulta
-  if (
-    lower.includes('agendar') ||
-    lower.includes('marcar horario') ||
-    lower.includes('marcar uma reuniao') ||
-    lower.includes('marcar consulta') ||
-    lower.includes('visita')
-  ) {
-    const timeMatch = msg.match(/\b(\d{1,2}[:h]\d{0,2})\b/i);
-    const dayMatch = msg.match(
-      /\b(hoje|amanha|amanhã|segunda|terca|terça|quarta|quinta|sexta|sabado|sábado|\d{1,2}\/\d{1,2})\b/i
-    );
-
-    if (timeMatch || dayMatch) {
-      db.appointments = db.appointments || [];
-      const slot = `${dayMatch ? dayMatch[0] : 'Próximo dia útil'} às ${
-        timeMatch ? timeMatch[0] : '14:00'
-      }`;
-      db.appointments.unshift({
-        id: `apt-${Date.now()}`,
-        customerName,
-        slot,
-        notes: msg.slice(0, 100),
-        status: 'Confirmado pelo Bot',
-        createdAt: new Date().toISOString()
-      });
-      return interpolateCompanyVars(
-        `Perfeito, {{cliente}}! Já deixei **agendado para ${slot}** aqui na **{{empresa}}** com {{atendente}}! Se precisar ver nossos pacotes/serviços ou adiantar via PIX, é só me chamar!`,
-        { db, customerName }
-      );
-    }
-
-    return interpolateCompanyVars(
-      'Com certeza, {{cliente}}! Eu mesmo(a) já reservo seu horário aqui na agenda da **{{empresa}}**! Qual **dia** e **horário** ficam melhores para você? (Ex: *"Amanhã às 15h"*)',
-      { db, customerName }
-    );
-  }
-
-  // 7) Endereço e Formas de Pagamento
+  // 6) Endereço e Formas de Pagamento
   if (lower.includes('endereco') || lower.includes('onde fica') || lower.includes('localizacao')) {
     return interpolateCompanyVars(
-      `📍 Nosso endereço / atendimento da **{{empresa}}**: **{{endereco}}**.\n🕒 Horário: **{{horario}}**. Será um prazer atender você!`,
+      `**Endereço / Atendimento da {{empresa}}:** **{{endereco}}**.\n**Horário:** **{{horario}}**. Será um prazer atender você!`,
       { db, customerName }
     );
   }
 
   if (lower.includes('forma de pagamento') || lower.includes('aceita cartao') || lower.includes('parcela')) {
     return interpolateCompanyVars(
-      `💳 Aqui na **{{empresa}}** aceitamos: **${
+      `Aqui na **{{empresa}}** aceitamos: **${
         hp.paymentMethods || 'PIX com desconto à vista, Cartão de Crédito em até 12x e Boleto'
       }**! Quer ver nosso catálogo para escolher seu item?`,
       { db, customerName }
@@ -605,7 +580,7 @@ Assim que concluir o pagamento, me envie o comprovante por aqui que eu já confi
   // 10) Resposta Consultiva Humana Padrão
   return interpolateCompanyVars(
     hp.fallbackHumanReply ||
-      '{{saudacao}}, {{cliente}}! Aqui é {{atendente}}, da **{{empresa}}**! Como posso te ajudar agora?\n\n1️⃣ Receber nosso **Catálogo Completo de Produtos/Serviços**\n2️⃣ Tirar uma **dúvida rápida**\n3️⃣ **Fechar pedido no PIX c/ desconto** ou **Agendar horário**',
+      '{{saudacao}}, {{cliente}}! Aqui é {{atendente}}, da **{{empresa}}**! Como posso te ajudar agora?\n\n[1] Receber nosso **Catálogo Completo de Produtos/Serviços**\n[2] Tirar uma **dúvida rápida**\n[3] **Fechar pedido no PIX c/ desconto** ou **Agendar horário**',
     { db, customerName }
   );
 }
