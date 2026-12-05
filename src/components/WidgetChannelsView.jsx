@@ -38,10 +38,12 @@ export default function WidgetChannelsView({
   ]);
   const [previewInput, setPreviewInput] = useState('');
 
+  const cid = db.companyId || db.activeCompanyId || 'comp-main';
   const embedSnippet = `<!-- Widget Oficial OmniBot Studio -->
 <script 
   src="http://localhost:3001/widget.js" 
   data-server="http://localhost:3001"
+  data-company="${cid}"
   defer
 ></script>`;
 
@@ -415,9 +417,9 @@ export default function WidgetChannelsView({
               />
             </div>
             <p className="text-xs text-slate-400">
-              Endpoint Webhook pronto para Meta WhatsApp Business API:
+              Endpoint Webhook pronto para Meta WhatsApp Business API (isolado por empresa):
               <code className="block mt-1 p-1.5 rounded bg-slate-950 text-emerald-400">
-                /api/webhooks/whatsapp
+                /api/webhooks/whatsapp/{cid}
               </code>
             </p>
             <div>
@@ -529,8 +531,10 @@ export default function WidgetChannelsView({
           <pre className="p-4 rounded-xl bg-slate-950 border border-slate-800 text-xs text-indigo-300 overflow-x-auto">
 {`POST http://localhost:3001/api/v1/external/chat
 Content-Type: application/json
+X-API-Key: SUA_CHAVE_EXTERNA_OPCIONAL
 
 {
+  "companyId": "${cid}",
   "sessionId": "cliente-102",
   "channel": "whatsapp",
   "userName": "João Silva",

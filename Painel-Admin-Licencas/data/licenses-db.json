@@ -16,6 +16,9 @@
     "mercadoPagoAccessToken": "",
     "asaasApiKey": "",
     "asaasEnvironment": "production",
+    "webhookSecret": "whsec_573dfa1d84eee40f1200903750914000",
+    "adminPasswordSalt": "",
+    "adminPasswordHash": "",
     "sharedSecret": "e1fd508cdb0251aabf08a02db810a532"
   },
   "licenses": [
@@ -34,10 +37,10 @@
       "maxMachines": 1,
       "machines": [
         {
-          "hwid": "PC-393F861E8C",
-          "machineName": "DESKTOP-C5O1HRB",
-          "activatedAt": "2026-12-03T17:03:39.691Z",
-          "lastSeenAt": "2026-12-03T17:22:17.126Z"
+          "hwid": "PC-0F915560CE",
+          "machineName": "IgorCosta",
+          "activatedAt": "2026-12-04T01:58:04.232Z",
+          "lastSeenAt": "2026-12-04T01:58:37.789Z"
         }
       ],
       "status": "active",
@@ -45,7 +48,7 @@
       "expiresAt": "2027-01-02T17:21:00.123Z",
       "clientNotice": "",
       "pendingCharge": null,
-      "lastCheckAt": "2026-12-03T17:22:17.126Z",
+      "lastCheckAt": "2026-12-04T01:58:37.789Z",
       "notes": "Chave pronta para você testar a ativação e o bloqueio agora mesmo!",
       "createdAt": "2026-12-03T17:03:39.691Z"
     }

@@ -264,10 +264,14 @@
         </div>
 
         <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border)">
-          <label id="lblWebhook">Webhook Universal para Asaas, Kiwify, Kirvano ou Mercado Pago (Opcional):</label>
+          <label id="lblWebhook">Webhook Autenticado para Asaas, Kiwify, Kirvano ou Mercado Pago:</label>
           <p style="font-size:12px;color:var(--muted);margin:4px 0 8px 0">
-            Se você vender assinatura recorrente no Asaas/Kiwify, aponte o Webhook de pagamento aprovado para o endereço público deste servidor + <code>/api/webhooks/payment</code>:
+            Protegido com token secreto anti-fraude! Aponte o Webhook de pagamento aprovado do seu gateway exatamente para a URL abaixo:
           </p>
+          <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+            <input id="apWebhookSecret" placeholder="whsec_..." style="font-family:monospace;max-width:340px" oninput="updateWebhookPreview()" />
+            <button type="button" class="btn btn-dark" onclick="copyText(document.getElementById('webhookUrlPreview').textContent.replace('POST ', ''), 'URL do Webhook copiada!')">Copiar URL Segura</button>
+          </div>
           <pre id="webhookUrlPreview">POST http://localhost:4000/api/webhooks/payment</pre>
         </div>
 
@@ -316,6 +320,14 @@
           <label id="lblGlobalNotice">Aviso Global no Topo da Tela de TODOS os Clientes (Deixe vazio para ocultar):</label>
           <input id="sGlobalNotice" placeholder="Ex: Manutenção programada domingo às 23h / Nova atualização disponível!" />
         </div>
+
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+          <label style="color:#fcd34d">Senha Mestra deste Painel de Licenças (Protege acesso remoto / VPS):</label>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+            <input id="sNewPassword" type="password" placeholder="Digite nova senha (mín. 4 caracteres) para definir/alterar..." style="max-width:420px" />
+            <span id="pwdStatusBadge" class="badge badge-amber">Sem senha personalizada</span>
+          </div>
+        </div>
       </div>
 
       <div class="panel">
@@ -346,7 +358,7 @@
             </div>
           </div>
           <div style="margin-top:12px">
-            <label>SQL da Tabela no Supabase:</label>
+            <label>SQL Blindado da Tabela + Função RPC no Supabase (RLS Seguro):</label>
             <pre>create table if not exists public.omnibot_licenses (
   license_key text primary key,
   company_name text,
@@ -355,6 +367,8 @@
   status text default 'active',
   expires_at timestamptz,
   hwid text default '',
+  allow_multi_company boolean default false,
+  max_machines int default 1,
   vendor_name text,
   vendor_pix_key text,
   vendor_city text,
@@ -362,7 +376,18 @@
   pix_copy_paste text
 );
 alter table public.omnibot_licenses enable row level security;
-create policy "Acesso licencas" on public.omnibot_licenses for all using (true) with check (true);</pre>
+
+-- Função segura: valida apenas a chave informada e vincula HWID sem expor outras licenças
+create or replace function public.verify_omnibot_license(p_key text, p_hwid text)
+returns setof public.omnibot_licenses
+language plpgsql security definer as $$
+begin
+  update public.omnibot_licenses
+  set hwid = p_hwid
+  where license_key = upper(trim(p_key)) and (hwid is null or hwid = '');
+  return query select * from public.omnibot_licenses where license_key = upper(trim(p_key));
+end;
+$$;</pre>
           </div>
         </div>
 
@@ -446,6 +471,21 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
     </div>
   </div>
 
+  <div class="modal-backdrop" id="loginModal">
+    <div class="modal" style="max-width:420px;text-align:center">
+      <div style="margin-bottom:12px;color:#818cf8" id="loginIconBox"></div>
+      <h3 style="justify-content:center;margin:0 0 6px 0">Acesso Restrito — Painel Mestre</h3>
+      <p style="font-size:12.5px;color:var(--muted);margin:0 0 16px 0">
+        Digite sua Senha Mestra de Administrador para gerenciar licenças e financeiro.
+      </p>
+      <form onsubmit="submitAdminLogin(event)" style="display:flex;flex-direction:column;gap:10px">
+        <input id="loginPasswordInput" type="password" required placeholder="Senha de Administrador" style="text-align:center;font-weight:700" />
+        <div id="loginErrorMsg" style="color:#fda4af;font-size:12px;display:none"></div>
+        <button type="submit" class="btn btn-indigo" style="justify-content:center;padding:11px">Entrar no Painel</button>
+      </form>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script>
@@ -515,6 +555,52 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
 
     let state = { vendorSettings: {}, licenses: [], payments: [] };
     let currentFilter = 'all';
+    const TOKEN_STORAGE_KEY = 'omnibot_vendor_admin_token';
+
+    function escHtml(str = '') {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    async function adminFetch(url, options = {}) {
+      const token = localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+      const headers = { ...(options.headers || {}) };
+      if (token) headers['Authorization'] = 'Bearer ' + token;
+      const res = await fetch(url, { ...options, headers });
+      if (res.status === 401) {
+        document.getElementById('loginIconBox').innerHTML = ico('shield', 'ico-lg');
+        document.getElementById('loginModal').style.display = 'flex';
+        throw new Error('Autenticação necessária');
+      }
+      return res;
+    }
+
+    async function submitAdminLogin(e) {
+      e.preventDefault();
+      const pwd = document.getElementById('loginPasswordInput').value;
+      const errBox = document.getElementById('loginErrorMsg');
+      errBox.style.display = 'none';
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: pwd })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.token) {
+        errBox.textContent = data.error || 'Senha incorreta.';
+        errBox.style.display = 'block';
+        return;
+      }
+      localStorage.setItem(TOKEN_STORAGE_KEY, data.token);
+      document.getElementById('loginPasswordInput').value = '';
+      document.getElementById('loginModal').style.display = 'none';
+      await loadData();
+      showToast('Autenticado com sucesso!');
+    }
 
     function showToast(msg) {
       const t = document.getElementById('toast');
@@ -552,12 +638,14 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
     }
 
     async function loadData() {
-      const res = await fetch('/api/admin/bootstrap');
-      state = await res.json();
-      renderKpis();
-      renderLicenses();
-      renderPayments();
-      fillSettings();
+      try {
+        const res = await adminFetch('/api/admin/bootstrap');
+        state = await res.json();
+        renderKpis();
+        renderLicenses();
+        renderPayments();
+        fillSettings();
+      } catch {}
     }
 
     function renderKpis() {
@@ -624,7 +712,7 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
         const machinesUsed = (lic.machines || []).length;
         const maxM = lic.maxMachines || 1;
         const pcText = machinesUsed > 0
-          ? `<span class="meta-item">${ico('laptop', 'ico-sm')} PCs: <strong style="color:white">${machinesUsed}/${maxM}</strong> (${lic.machines.map(m => m.machineName).join(', ')})</span>`
+          ? `<span class="meta-item">${ico('laptop', 'ico-sm')} PCs: <strong style="color:white">${machinesUsed}/${maxM}</strong> (${lic.machines.map(m => escHtml(m.machineName)).join(', ')})</span>`
           : `<span class="meta-item">${ico('laptop', 'ico-sm')} 0/${maxM} PCs conectados</span>`;
 
         const lastPing = lic.lastCheckAt
@@ -636,25 +724,29 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
           : '';
 
         const noticeInfo = lic.clientNotice
-          ? `<div style="font-size:11.5px;color:#fcd34d;margin-top:6px;display:flex;align-items:center;gap:6px">${ico('bell', 'ico-sm')} <span>Aviso ativo na tela: "${lic.clientNotice}"</span></div>`
+          ? `<div style="font-size:11.5px;color:#fcd34d;margin-top:6px;display:flex;align-items:center;gap:6px">${ico('bell', 'ico-sm')} <span>Aviso ativo na tela: "${escHtml(lic.clientNotice)}"</span></div>`
           : '';
+
+        const safeId = escHtml(lic.id);
+        const safeKey = escHtml(lic.key);
+        const safeComp = escHtml(lic.companyName);
 
         let mainActions = '';
         if (!lic.valid) {
           mainActions = `
-            <button class="btn btn-green" onclick="confirmPayment('${lic.id}', ${lic.monthlyPrice || 0})" title="Soma +30 dias, registra no Extrato Financeiro e destrava a tela do cliente automaticamente!">
+            <button class="btn btn-green" onclick="confirmPayment('${safeId}', ${Number(lic.monthlyPrice || 0)})" title="Soma +30 dias, registra no Extrato Financeiro e destrava a tela do cliente automaticamente!">
               ${ico('dollar')} Confirmar Pagamento (+30d)
             </button>
-            <button class="btn btn-sky" onclick="manualUnlock('${lic.id}', ${defaultTrustDays})" title="Destrava a tela do cliente IMEDIATAMENTE por ${defaultTrustDays} dias mesmo vencido e sem pagar!">
+            <button class="btn btn-sky" onclick="manualUnlock('${safeId}', ${defaultTrustDays})" title="Destrava a tela do cliente IMEDIATAMENTE por ${defaultTrustDays} dias mesmo vencido e sem pagar!">
               ${ico('unlock')} Desbloquear Agora (+${defaultTrustDays}d s/ Pagar)
             </button>
           `;
         } else {
           mainActions = `
-            <button class="btn btn-green" onclick="confirmPayment('${lic.id}', ${lic.monthlyPrice || 0})">
+            <button class="btn btn-green" onclick="confirmPayment('${safeId}', ${Number(lic.monthlyPrice || 0)})">
               ${ico('dollar')} Pagou (+30d)
             </button>
-            <button class="btn btn-rose" onclick="patchLic('${lic.id}', { action: 'block_now' }, 'Cliente bloqueado! A tela dele vai travar em segundos.')">
+            <button class="btn btn-rose" onclick="patchLic('${safeId}', { action: 'block_now' }, 'Cliente bloqueado! A tela dele vai travar em segundos.')">
               ${ico('lock')} Bloquear Tela Agora
             </button>
           `;
@@ -665,16 +757,16 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
             <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:flex-start">
               <div style="flex:1;min-width:270px">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
-                  <strong style="font-size:16.5px">${lic.companyName}</strong>
+                  <strong style="font-size:16.5px">${safeComp}</strong>
                   ${badge}
                   ${multiBadge}
                   <span style="font-size:12.5px;color:#818cf8;font-weight:800">R$ ${Number(lic.monthlyPrice || 0).toFixed(2)}/mês</span>
                 </div>
 
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-                  <span class="key-box">${lic.key}</span>
-                  <button class="btn btn-dark" onclick="copyText('${lic.key}', 'Chave copiada!')">${ico('copy', 'ico-sm')} Copiar Chave</button>
-                  <button class="btn btn-dark" onclick="sendWhatsAppToClient('${lic.id}')">${ico('phone', 'ico-sm')} WhatsApp Cliente</button>
+                  <span class="key-box">${safeKey}</span>
+                  <button class="btn btn-dark" onclick="copyText('${safeKey}', 'Chave copiada!')">${ico('copy', 'ico-sm')} Copiar Chave</button>
+                  <button class="btn btn-dark" onclick="sendWhatsAppToClient('${safeId}')">${ico('phone', 'ico-sm')} WhatsApp Cliente</button>
                 </div>
 
                 <div class="meta-row">
@@ -687,10 +779,10 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
 
               <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
                 ${mainActions}
-                <button class="btn btn-dark" onclick="openEditModal('${lic.id}')" title="Editar vencimento, valor, PCs ou mandar aviso na tela">${ico('edit', 'ico-sm')} Editar / Aviso</button>
-                <button class="btn btn-amber" onclick="patchLic('${lic.id}', { action: 'expire_now' }, 'Simulado vencimento! Veja a tela do cliente travar.')" title="Simular vencimento ontem para testar">${ico('clock', 'ico-sm')} Vencer</button>
-                ${machinesUsed > 0 ? `<button class="btn btn-dark" onclick="patchLic('${lic.id}', { action: 'reset_hwid' }, 'Computadores desvinculados!')" title="Permitir ativar em novo PC">${ico('laptop', 'ico-sm')} Reset PC</button>` : ''}
-                <button class="btn btn-dark" onclick="deleteLic('${lic.id}')" title="Excluir cliente">${ico('trash', 'ico-sm')}</button>
+                <button class="btn btn-dark" onclick="openEditModal('${safeId}')" title="Editar vencimento, valor, PCs ou mandar aviso na tela">${ico('edit', 'ico-sm')} Editar / Aviso</button>
+                <button class="btn btn-amber" onclick="patchLic('${safeId}', { action: 'expire_now' }, 'Simulado vencimento! Veja a tela do cliente travar.')" title="Simular vencimento ontem para testar">${ico('clock', 'ico-sm')} Vencer</button>
+                ${machinesUsed > 0 ? `<button class="btn btn-dark" onclick="patchLic('${safeId}', { action: 'reset_hwid' }, 'Computadores desvinculados!')" title="Permitir ativar em novo PC">${ico('laptop', 'ico-sm')} Reset PC</button>` : ''}
+                <button class="btn btn-dark" onclick="deleteLic('${safeId}')" title="Excluir cliente">${ico('trash', 'ico-sm')}</button>
               </div>
             </div>
           </div>
@@ -722,12 +814,12 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
             ${list.map(p => `
               <tr>
                 <td>${new Date(p.paidAt).toLocaleString('pt-BR')}</td>
-                <td><strong>${p.companyName}</strong></td>
-                <td style="font-family:monospace;font-size:12px">${p.licenseKey || ''}</td>
-                <td><span class="badge badge-green">${p.method}</span></td>
+                <td><strong>${escHtml(p.companyName)}</strong></td>
+                <td style="font-family:monospace;font-size:12px">${escHtml(p.licenseKey || '')}</td>
+                <td><span class="badge badge-green">${escHtml(p.method)}</span></td>
                 <td style="font-weight:800;color:#34d399">R$ ${Number(p.amount || 0).toFixed(2)}</td>
-                <td style="color:var(--muted);font-size:12px">${p.notes || ''}</td>
-                <td><button class="btn btn-dark" onclick="deletePayment('${p.id}')">${ico('trash', 'ico-sm')}</button></td>
+                <td style="color:var(--muted);font-size:12px">${escHtml(p.notes || '')}</td>
+                <td><button class="btn btn-dark" onclick="deletePayment('${escHtml(p.id)}')">${ico('trash', 'ico-sm')}</button></td>
               </tr>
             `).join('')}
           </tbody>
@@ -735,8 +827,19 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
       `;
     }
 
+    function updateWebhookPreview() {
+      const base = (document.getElementById('sServerUrl')?.value || 'http://localhost:4000').replace(/\/$/, '');
+      const sec = (document.getElementById('apWebhookSecret')?.value || '').trim();
+      document.getElementById('webhookUrlPreview').textContent =
+        'POST ' + base + '/api/webhooks/payment' + (sec ? '?token=' + encodeURIComponent(sec) : '');
+    }
+
     function fillSettings() {
       const s = state.vendorSettings || {};
+      const activeEl = document.activeElement;
+      const isTyping = activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT');
+      if (isTyping) return;
+
       document.getElementById('sVendorName').value = s.vendorName || '';
       document.getElementById('sPrefix').value = s.keyPrefix || 'OMNI';
       document.getElementById('sPixKey').value = s.pixKey || '';
@@ -751,8 +854,13 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
       document.getElementById('sSupaKey').value = s.supabaseAnonKey || '';
       document.getElementById('apProvider').value = s.autoPaymentProvider || 'none';
       document.getElementById('apMpToken').value = s.mercadoPagoAccessToken || '';
-      document.getElementById('webhookUrlPreview').textContent =
-        'POST ' + (s.serverPublicUrl || 'http://localhost:4000').replace(/\/$/, '') + '/api/webhooks/payment';
+      document.getElementById('apWebhookSecret').value = s.webhookSecret || '';
+      const pwdBadge = document.getElementById('pwdStatusBadge');
+      if (pwdBadge) {
+        pwdBadge.className = s.hasAdminPassword ? 'badge badge-green' : 'badge badge-amber';
+        pwdBadge.textContent = s.hasAdminPassword ? 'Senha Mestra Ativa' : 'Sem senha personalizada';
+      }
+      updateWebhookPreview();
       toggleCloudFields();
     }
 
@@ -770,7 +878,7 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
         allowMultiCompany: document.getElementById('fMultiComp').checked,
         registerInitialPayment: document.getElementById('fInitialPaid').checked
       };
-      const res = await fetch('/api/admin/licenses', {
+      const res = await adminFetch('/api/admin/licenses', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -799,7 +907,7 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
     }
 
     async function patchLic(id, body, msg = 'Atualizado!') {
-      await fetch('/api/admin/licenses/' + id, {
+      await adminFetch('/api/admin/licenses/' + id, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
@@ -882,14 +990,14 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
 
     async function deleteLic(id) {
       if (!confirm('Excluir esta licença permanentemente?')) return;
-      await fetch('/api/admin/licenses/' + id, { method: 'DELETE' });
+      await adminFetch('/api/admin/licenses/' + id, { method: 'DELETE' });
       await loadData();
       showToast('Licença excluída.');
     }
 
     async function deletePayment(id) {
       if (!confirm('Remover este lançamento do extrato?')) return;
-      await fetch('/api/admin/payments/' + id, { method: 'DELETE' });
+      await adminFetch('/api/admin/payments/' + id, { method: 'DELETE' });
       await loadData();
     }
 
@@ -914,6 +1022,7 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
     }
 
     async function saveSettings() {
+      const newPwd = document.getElementById('sNewPassword')?.value || '';
       const payload = {
         vendorName: document.getElementById('sVendorName').value,
         keyPrefix: document.getElementById('sPrefix').value || 'OMNI',
@@ -928,14 +1037,22 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
         supabaseUrl: document.getElementById('sSupaUrl').value,
         supabaseAnonKey: document.getElementById('sSupaKey').value,
         autoPaymentProvider: document.getElementById('apProvider').value,
-        mercadoPagoAccessToken: document.getElementById('apMpToken').value
+        mercadoPagoAccessToken: document.getElementById('apMpToken').value,
+        webhookSecret: document.getElementById('apWebhookSecret').value,
+        ...(newPwd.trim() ? { newAdminPassword: newPwd.trim() } : {})
       };
-      const res = await fetch('/api/admin/settings', {
+      const res = await adminFetch('/api/admin/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
       const data = await res.json();
+      if (data.sessionToken) {
+        localStorage.setItem(TOKEN_STORAGE_KEY, data.sessionToken);
+      }
+      if (document.getElementById('sNewPassword')) {
+        document.getElementById('sNewPassword').value = '';
+      }
       await loadData();
       showToast(data.updatedClientCfg
         ? 'Salvo e aplicado automaticamente na pasta Versao-Cliente!'
@@ -944,7 +1061,7 @@ create policy "Acesso licencas" on public.omnibot_licenses for all using (true) 
 
     async function syncAllSupabase() {
       await saveSettings();
-      const res = await fetch('/api/admin/sync-supabase', { method: 'POST' });
+      const res = await adminFetch('/api/admin/sync-supabase', { method: 'POST' });
       const data = await res.json();
       showToast(`Sincronizadas ${data.syncedCount} de ${data.total} licenças no Supabase!`);
     }

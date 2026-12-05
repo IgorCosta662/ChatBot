@@ -152,6 +152,15 @@ function upsertHistoryMessageIntoInbox(db, entry, msg) {
   return false;
 }
 
+function trackSystemMessageId(sentBySystemIds, id) {
+  if (!id) return;
+  sentBySystemIds.add(id);
+  if (sentBySystemIds.size > 500) {
+    const oldest = sentBySystemIds.values().next().value;
+    if (oldest !== undefined) sentBySystemIds.delete(oldest);
+  }
+}
+
 async function sendBaileysPayload(entry, jid, text, imageUrl = '') {
   const { sock, sentBySystemIds } = entry;
   if (!sock) return null;
@@ -172,7 +181,7 @@ async function sendBaileysPayload(entry, jid, text, imageUrl = '') {
           image: imagePayload,
           caption: text
         });
-        if (sentImg?.key?.id) sentBySystemIds.add(sentImg.key.id);
+        trackSystemMessageId(sentBySystemIds, sentImg?.key?.id);
         return sentImg;
       }
     } catch {
@@ -181,7 +190,7 @@ async function sendBaileysPayload(entry, jid, text, imageUrl = '') {
   }
 
   const sent = await sock.sendMessage(jid, { text });
-  if (sent?.key?.id) sentBySystemIds.add(sent.key.id);
+  trackSystemMessageId(sentBySystemIds, sent?.key?.id);
   return sent;
 }
 

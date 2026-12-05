@@ -82,6 +82,78 @@ function buildSystemContext({ companyId, persona, ragDocs, flowsMatched, attachm
   return parts.join('\n\n---\n\n');
 }
 
+function evaluateSafeMathExpression(expr = '') {
+  const tokens = expr.match(/(\d+(?:\.\d+)?|[+\-*/%^()])/g);
+  if (!tokens || tokens.join('') !== expr.replace(/\s+/g, '')) return null;
+
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  function parseAddSub() {
+    let left = parseMulDiv();
+    while (peek() === '+' || peek() === '-') {
+      const op = consume();
+      const right = parseMulDiv();
+      left = op === '+' ? left + right : left - right;
+    }
+    return left;
+  }
+
+  function parseMulDiv() {
+    let left = parsePower();
+    while (peek() === '*' || peek() === '/' || peek() === '%') {
+      const op = consume();
+      const right = parsePower();
+      if ((op === '/' || op === '%') && right === 0) return NaN;
+      left = op === '*' ? left * right : op === '/' ? left / right : left % right;
+    }
+    return left;
+  }
+
+  function parsePower() {
+    let base = parseUnary();
+    if (peek() === '^') {
+      consume();
+      const exp = parsePower();
+      if (Math.abs(exp) > 1000) return NaN;
+      base = Math.pow(base, exp);
+    }
+    return base;
+  }
+
+  function parseUnary() {
+    if (peek() === '+') {
+      consume();
+      return parseUnary();
+    }
+    if (peek() === '-') {
+      consume();
+      return -parseUnary();
+    }
+    return parsePrimary();
+  }
+
+  function parsePrimary() {
+    const tok = peek();
+    if (tok === '(') {
+      consume();
+      const val = parseAddSub();
+      if (consume() !== ')') return NaN;
+      return val;
+    }
+    if (tok !== undefined && /^\d+(?:\.\d+)?$/.test(tok)) {
+      consume();
+      return Number(tok);
+    }
+    return NaN;
+  }
+
+  const result = parseAddSub();
+  if (pos !== tokens.length || !Number.isFinite(result)) return null;
+  return Number(result.toFixed(8));
+}
+
 async function generateSmartLocalResponse({
   companyId = null,
   userMessage = '',
@@ -195,21 +267,18 @@ flowchart TD
 \`\`\``;
   }
 
-  // 5) Cálculo matemático direto
+  // 5) Cálculo matemático direto (avaliador recursivo seguro, sem eval/Function)
   const mathCandidate = msg.replace(/[^0-9+\-*/().%\s^]/g, '').trim();
   if (
     mathCandidate.length >= 3 &&
-    /[+\-*/]/.test(mathCandidate) &&
+    /[+\-*/%^]/.test(mathCandidate) &&
     /\d/.test(mathCandidate) &&
     mathCandidate.length >= msg.length * 0.6
   ) {
-    try {
-      const normalized = mathCandidate.replace(/\^/g, '**');
-      const result = Function(`"use strict"; return (${normalized});`)();
-      if (typeof result === 'number' && Number.isFinite(result)) {
-        return `### Cálculo Realizado\n\n$$${mathCandidate} = ${result}$$`;
-      }
-    } catch {}
+    const result = evaluateSafeMathExpression(mathCandidate);
+    if (typeof result === 'number' && Number.isFinite(result)) {
+      return `### Cálculo Realizado\n\n$$${mathCandidate} = ${result}$$`;
+    }
   }
 
   // 6) Scripts de vendas (/vendas)

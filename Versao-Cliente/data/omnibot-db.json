@@ -339,6 +339,32 @@
   ],
   "inbox": [
     {
+      "id": "test-human-attendant",
+      "channel": "whatsapp",
+      "customerName": "Cliente Teste",
+      "customerContact": "",
+      "status": "bot",
+      "unread": 1,
+      "updatedAt": "2026-12-04T10:32:23.940Z",
+      "messages": [
+        {
+          "id": "im-1796380343940-c",
+          "sender": "customer",
+          "text": "Achei caro, tem desconto?",
+          "sentiment": "positive",
+          "createdAt": "2026-12-04T10:32:23.940Z"
+        },
+        {
+          "id": "im-1796380343943-b",
+          "sender": "bot",
+          "text": "Entendo perfeitamente, Cliente! Mas o retorno que você tem logo nos primeiros dias já supera esse valor! E para você fechar hoje aqui na **Sua Empresa Tech**, consigo liberar **10% OFF especial no PIX** ou parcelamento em até 12x. Vamos aproveitar?",
+          "createdAt": "2026-12-04T10:32:23.943Z"
+        }
+      ],
+      "sentiment": "positive",
+      "sentimentLabel": "Normal / Consultivo"
+    },
+    {
       "id": "waqr-demo-1",
       "channel": "whatsapp",
       "customerName": "Roberto Almeida",
@@ -417,7 +443,7 @@
       "customerName": "Mariana Costa",
       "customerContact": "mariana@empresaexemplo.com.br",
       "status": "bot",
-      "unread": 1,
+      "unread": 0,
       "updatedAt": "2026-12-03T17:05:18.379Z",
       "messages": [
         {
@@ -463,7 +489,7 @@
   ],
   "pixConfig": {
     "pixKey": "financeiro@suaempresa.com.br",
-    "merchantName": "SUA EMPRESA TECH",
+    "merchantName": "Sua Empresa Tech",
     "merchantCity": "SAO PAULO"
   },
   "catalog": [
@@ -554,7 +580,8 @@
       "tooExpensive": "Entendo perfeitamente, {{cliente}}! Mas o retorno que você tem logo nos primeiros dias já supera esse valor! E para você fechar hoje aqui na **{{empresa}}**, consigo liberar **10% OFF especial no PIX** ou parcelamento em até 12x. Vamos aproveitar?",
       "willThink": "Claro, {{cliente}}, pensar com calma é ótimo! Só lembrando que nossa condição promocional + 7 dias de garantia total estão liberados hoje. Ficou alguma dúvida específica que eu possa tirar agora?",
       "trustWarranty": "Pode ficar 100% seguro(a), {{cliente}}! Na **{{empresa}}** você tem garantia incondicional de 7 dias e suporte direto comigo ({{atendente}})!"
-    }
+    },
+    "companyName": "Sua Empresa Tech"
   },
   "specificMessages": [
     {
@@ -656,13 +683,13 @@
   ],
   "widget": {
     "autoReplyEnabled": true,
-    "title": "Atendimento Inteligente",
+    "title": "Sua Empresa Tech • Atendimento",
     "subtitle": "Online agora • Resposta em segundos",
     "primaryColor": "#6366f1",
     "position": "right",
     "avatar": "Bot",
     "personaId": "sales-closer",
-    "welcomeMessage": "Olá! Bem-vindo! Como posso ajudar você hoje? Pergunte sobre nossos planos, suporte ou agende uma demonstração!",
+    "welcomeMessage": "Olá! Bem-vindo(a) à Sua Empresa Tech! Aqui é Sofia, como posso ajudar você hoje?",
     "quickReplies": [
       "Ver planos e preços",
       "Como funciona o teste grátis?",
@@ -731,12 +758,48 @@
       "personaId": "omnibot"
     }
   },
+  "storeConfig": {
+    "id": "suplementos_loja",
+    "label": "Loja de Suplementos & Fitness (Sem Agenda)",
+    "badge": "Sem Agenda • Foco Produtos & Combos",
+    "description": "Oculta a Agenda automaticamente e ativa Catálogo por Categoria, Frete Grátis acima de R$ X, Motoboy, escolha de Sabor e PIX.",
+    "businessMode": "products_only",
+    "menuLabels": {
+      "sales": "Produtos & PIX",
+      "agenda": "Agenda"
+    },
+    "enabledMenus": {
+      "studio": true,
+      "multiscreen": true,
+      "whatsapp": true,
+      "bots": true,
+      "manychat": true,
+      "sales": true,
+      "agenda": false,
+      "inbox": true,
+      "personas": true,
+      "knowledge": true,
+      "channels": true,
+      "settings": true
+    },
+    "operations": {
+      "hasDelivery": true,
+      "deliveryRegionAndTime": "Motoboy expresso no mesmo dia e envio para todo o Brasil",
+      "freeShippingThreshold": 199,
+      "allowStorePickup": true,
+      "pickupInstructions": "Retirada imediata no balcão após confirmação do PIX",
+      "askDeliveryAddressOnBuy": true,
+      "autoSuggestCombos": true,
+      "orderVariationQuestion": "Qual sabor de sua preferência (ex: Chocolate, Morango ou Baunilha)?"
+    },
+    "presetId": "suplementos_loja"
+  },
   "analytics": {
-    "totalMessages": 14,
-    "ragHits": 6,
+    "totalMessages": 15,
+    "ragHits": 7,
     "tokensEstimated": 3420,
     "byProvider": {
-      "local": 14,
+      "local": 15,
       "gemini": 0,
       "openai": 0,
       "groq": 0,
@@ -746,13 +809,21 @@
     "byChannel": {
       "studio": 11,
       "widget": 3,
-      "whatsapp": 0,
+      "whatsapp": 1,
       "instagram": 0,
       "telegram": 0,
       "discord": 0
     }
   },
   "botLogs": [
+    {
+      "id": "log-1796380343943-h5mu",
+      "channel": "whatsapp",
+      "customerName": "Cliente Teste",
+      "incomingText": "Achei caro, tem desconto?",
+      "botReply": "Entendo perfeitamente, Cliente! Mas o retorno que você tem logo nos primeiros dias já supera esse valor! E para você fechar hoje aqui na **Sua Empresa Tech**, consigo liberar **10% OFF especial no PIX** ou parcelamento e",
+      "createdAt": "2026-12-04T10:32:23.943Z"
+    },
     {
       "id": "log-init-1",
       "channel": "widget",
@@ -762,5 +833,35 @@
       "createdAt": "2026-12-03T17:05:18.379Z"
     }
   ],
-  "companyId": "comp-main"
+  "companyId": "comp-main",
+  "categories": [
+    "Assinaturas",
+    "Enterprise"
+  ],
+  "bookingConfig": {
+    "enabled": false,
+    "bookingLabel": "Atendimento / Consulta",
+    "slotDurationMinutes": 60,
+    "workDays": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "startHour": "08:00",
+    "endHour": "18:00",
+    "lunchStart": "12:00",
+    "lunchEnd": "13:00",
+    "requirePixDeposit": false,
+    "depositAmount": 50,
+    "professionals": [
+      {
+        "id": "prof-1",
+        "name": "Agenda Principal",
+        "specialty": "Atendimento Geral"
+      }
+    ]
+  }
 }

@@ -9,9 +9,16 @@ import { Copy, Check, Play, Code2, Eye, Download, GitFork } from 'lucide-react';
 mermaid.initialize({
   startOnLoad: false,
   theme: 'dark',
-  securityLevel: 'loose',
+  securityLevel: 'strict',
   fontFamily: 'Inter, system-ui, sans-serif'
 });
+
+function sanitizeSvgMarkup(rawSvg = '') {
+  return String(rawSvg || '')
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript:/gi, '');
+}
 
 function MermaidBlock({ chart }) {
   const rawId = useId().replace(/[^a-zA-Z0-9]/g, '');
@@ -25,7 +32,7 @@ function MermaidBlock({ chart }) {
       try {
         setError('');
         const { svg: rendered } = await mermaid.render(`mmd-${rawId}-${Date.now()}`, chart.trim());
-        if (!cancelled) setSvg(rendered);
+        if (!cancelled) setSvg(sanitizeSvgMarkup(rendered));
       } catch (err) {
         if (!cancelled) setError('Diagrama em formatação ou sintaxe inválida');
       }

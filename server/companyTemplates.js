@@ -1,19 +1,256 @@
 /**
  * Templates Prontos por Nicho para Criação Rápida de Novas Empresas
- * Cada template já entrega categorias organizadas, catálogo de alta conversão,
- * scripts de objeção, mensagens específicas e perfil Closer configurado.
+ * + Presets Pré-Definidos de Menus Laterais e Operação Comercial por Tipo de Loja!
  */
+
+export const ALL_MENU_DEFAULT = {
+  studio: true,
+  multiscreen: true,
+  whatsapp: true,
+  bots: true,
+  manychat: true,
+  sales: true,
+  agenda: true,
+  inbox: true,
+  personas: true,
+  knowledge: true,
+  channels: true,
+  settings: true
+};
+
+export const STORE_MENU_PRESETS = {
+  suplementos_loja: {
+    id: 'suplementos_loja',
+    label: 'Loja de Suplementos & Fitness (Sem Agenda)',
+    badge: 'Sem Agenda • Foco Produtos & Combos',
+    description:
+      'Oculta a Agenda automaticamente e ativa Catálogo por Categoria, Frete Grátis acima de R$ X, Motoboy, escolha de Sabor e PIX.',
+    businessMode: 'products_only',
+    menuLabels: { sales: 'Produtos & PIX', agenda: 'Agenda' },
+    enabledMenus: {
+      ...ALL_MENU_DEFAULT,
+      agenda: false
+    },
+    operations: {
+      hasDelivery: true,
+      deliveryRegionAndTime: 'Motoboy expresso no mesmo dia e envio para todo o Brasil',
+      freeShippingThreshold: 199,
+      allowStorePickup: true,
+      pickupInstructions: 'Retirada imediata no balcão após confirmação do PIX',
+      askDeliveryAddressOnBuy: true,
+      autoSuggestCombos: true,
+      orderVariationQuestion: 'Qual sabor de sua preferência (ex: Chocolate, Morango ou Baunilha)?'
+    }
+  },
+  varejo_ecommerce: {
+    id: 'varejo_ecommerce',
+    label: 'Loja de Roupas, Eletrônicos ou Varejo (Sem Agenda)',
+    badge: 'Sem Agenda • E-commerce & Varejo',
+    description:
+      'Ideal para lojas físicas e online de moda, calçados, cosméticos, presentes, autopeças e variedades sem marcação de horário.',
+    businessMode: 'products_only',
+    menuLabels: { sales: 'Catálogo & PIX', agenda: 'Agenda' },
+    enabledMenus: {
+      ...ALL_MENU_DEFAULT,
+      agenda: false
+    },
+    operations: {
+      hasDelivery: true,
+      deliveryRegionAndTime: 'Envio rápido c/ código de rastreio para todo o Brasil e entrega local',
+      freeShippingThreshold: 249,
+      allowStorePickup: true,
+      pickupInstructions: 'Retirada na loja física disponível no mesmo dia',
+      askDeliveryAddressOnBuy: true,
+      autoSuggestCombos: true,
+      orderVariationQuestion: 'Qual tamanho, cor ou modelo você prefere separar?'
+    }
+  },
+  delivery_cardapio: {
+    id: 'delivery_cardapio',
+    label: 'Delivery, Hamburgueria, Pizzaria ou Açaí (Sem Agenda)',
+    badge: 'Sem Agenda • Cardápio & Pedidos',
+    description:
+      'Troca o menu para "Cardápio & PIX", desativa Agenda de consultas e foca em pedidos rápidos, endereço de entrega e observações.',
+    businessMode: 'delivery',
+    menuLabels: { sales: 'Cardápio & PIX', agenda: 'Reservas' },
+    enabledMenus: {
+      ...ALL_MENU_DEFAULT,
+      agenda: false,
+      personas: false
+    },
+    operations: {
+      hasDelivery: true,
+      deliveryRegionAndTime: 'Entrega quentinha em 30 a 45 minutos na região',
+      freeShippingThreshold: 99,
+      allowStorePickup: true,
+      pickupInstructions: 'Retirada no balcão em 20 minutos',
+      askDeliveryAddressOnBuy: true,
+      autoSuggestCombos: true,
+      orderVariationQuestion: 'Deseja adicionar bebida gelada ou alguma observação no pedido?'
+    }
+  },
+  infoproduto_digital: {
+    id: 'infoproduto_digital',
+    label: 'Cursos, Mentorias, SaaS ou Infoprodutos (Sem Agenda)',
+    badge: 'Sem Agenda • Funis & Checkout',
+    description:
+      'Focado em venda digital 24h com Funis ManyChat, Links de Checkout, PIX imediato e liberação automática sem frete físico.',
+    businessMode: 'digital',
+    menuLabels: { sales: 'Planos & PIX', agenda: 'Mentorias' },
+    enabledMenus: {
+      ...ALL_MENU_DEFAULT,
+      agenda: false
+    },
+    operations: {
+      hasDelivery: false,
+      deliveryRegionAndTime: 'Liberação digital imediata no e-mail e WhatsApp',
+      freeShippingThreshold: 0,
+      allowStorePickup: false,
+      pickupInstructions: '',
+      askDeliveryAddressOnBuy: false,
+      autoSuggestCombos: true,
+      orderVariationQuestion: 'Qual seu melhor e-mail para liberarmos seu acesso imediatamente?'
+    }
+  },
+  clinica_consultorio: {
+    id: 'clinica_consultorio',
+    label: 'Clínica Médica, Odonto, Psicologia ou Estética (Com Agenda)',
+    badge: 'Com Agenda de Consultas',
+    description:
+      'Ativa o menu "Consultas" e "Procedimentos", marcação automática de horários por doutor(a) e lembretes no WhatsApp.',
+    businessMode: 'services_agenda',
+    menuLabels: { sales: 'Procedimentos', agenda: 'Consultas' },
+    enabledMenus: {
+      ...ALL_MENU_DEFAULT,
+      agenda: true
+    },
+    operations: {
+      hasDelivery: false,
+      deliveryRegionAndTime: 'Atendimento presencial com hora marcada',
+      freeShippingThreshold: 0,
+      allowStorePickup: false,
+      pickupInstructions: '',
+      askDeliveryAddressOnBuy: false,
+      autoSuggestCombos: false,
+      orderVariationQuestion: 'É sua primeira consulta conosco ou retorno?'
+    }
+  },
+  barbearia_pet_servicos: {
+    id: 'barbearia_pet_servicos',
+    label: 'Barbearia, Salão, Pet Shop ou Serviços (Com Agenda)',
+    badge: 'Com Agenda de Horários',
+    description:
+      'Ativa "Horários" na barra lateral para cortes, banho & tosa ou serviços + venda de produtos e planos mensais.',
+    businessMode: 'services_agenda',
+    menuLabels: { sales: 'Serviços & PIX', agenda: 'Horários' },
+    enabledMenus: {
+      ...ALL_MENU_DEFAULT,
+      agenda: true
+    },
+    operations: {
+      hasDelivery: true,
+      deliveryRegionAndTime: 'Atendimento com hora marcada + entrega local de produtos',
+      freeShippingThreshold: 0,
+      allowStorePickup: true,
+      pickupInstructions: 'Retirada direta na recepção',
+      askDeliveryAddressOnBuy: false,
+      autoSuggestCombos: true,
+      orderVariationQuestion: ''
+    }
+  },
+  hibrido_assistencia: {
+    id: 'hibrido_assistencia',
+    label: 'Loja + Assistência Técnica / Oficina / Imobiliária (Híbrido)',
+    badge: 'Catálogo + Agenda Ativos',
+    description:
+      'Mantém tanto o Catálogo de Produtos/Peças/Imóveis quanto a Agenda de Visitas/Bancada/Revisão ativos juntos.',
+    businessMode: 'hybrid',
+    menuLabels: { sales: 'Vendas & PIX', agenda: 'Agenda' },
+    enabledMenus: {
+      ...ALL_MENU_DEFAULT,
+      agenda: true
+    },
+    operations: {
+      hasDelivery: true,
+      deliveryRegionAndTime: 'Envio de produtos e agendamento técnico presencial',
+      freeShippingThreshold: 0,
+      allowStorePickup: true,
+      pickupInstructions: 'Retirada ou entrega técnica na loja',
+      askDeliveryAddressOnBuy: true,
+      autoSuggestCombos: true,
+      orderVariationQuestion: ''
+    }
+  },
+  lojista_simplificado: {
+    id: 'lojista_simplificado',
+    label: 'Modo Lojista Enxuto (Painel Limpo p/ Cliente Leigo)',
+    badge: 'Apenas Menus Essenciais • Sem Agenda',
+    description:
+      'Esconde abas técnicas avançadas (Chat Studio, Agentes, Base RAG, Multi-Telas e Agenda), deixando só WhatsApp, Vendas & PIX, Inbox, ManyChat e Bots!',
+    businessMode: 'products_only',
+    menuLabels: { sales: 'Produtos & PIX', agenda: 'Agenda' },
+    enabledMenus: {
+      studio: false,
+      multiscreen: false,
+      whatsapp: true,
+      bots: true,
+      manychat: true,
+      sales: true,
+      agenda: false,
+      inbox: true,
+      personas: false,
+      knowledge: false,
+      channels: false,
+      settings: true
+    },
+    operations: {
+      hasDelivery: true,
+      deliveryRegionAndTime: 'Entrega rápida local e nacional',
+      freeShippingThreshold: 0,
+      allowStorePickup: true,
+      pickupInstructions: 'Retirada na loja',
+      askDeliveryAddressOnBuy: true,
+      autoSuggestCombos: true,
+      orderVariationQuestion: ''
+    }
+  },
+  full_pro: {
+    id: 'full_pro',
+    label: 'Modo Completo Agência PRO (Todos os 12 Menus)',
+    badge: '100% dos Módulos Liberados',
+    description:
+      'Exibe absolutamente todos os 12 módulos da plataforma (Chat Studio, Canvas, RAG, Personas, Agenda, Vendas, ManyChat, Widget e Multi-Telas).',
+    businessMode: 'hybrid',
+    menuLabels: { sales: 'Vendas & PIX', agenda: 'Agenda' },
+    enabledMenus: { ...ALL_MENU_DEFAULT },
+    operations: {
+      hasDelivery: true,
+      deliveryRegionAndTime: 'Atendimento e entrega em todo o Brasil',
+      freeShippingThreshold: 0,
+      allowStorePickup: true,
+      pickupInstructions: '',
+      askDeliveryAddressOnBuy: false,
+      autoSuggestCombos: true,
+      orderVariationQuestion: ''
+    }
+  }
+};
 
 export const COMPANY_NICHE_TEMPLATES = {
   suplementos: {
     id: 'suplementos',
     label: 'Loja de Suplementos & Fitness',
-    description: 'Categorias prontas de Whey Protein, Creatina, Pré-Treino e Combos com foco em conversão.',
+    description: 'Sem Agenda! Categorias prontas de Whey, Creatina, Pré-Treino e Combos + Frete Grátis e Sabores.',
     color: '#ef4444',
     businessNiche: 'Suplementos Alimentares & Artigos Fitness',
     attendantName: 'Rafael',
     attendantRole: 'Consultor Esportivo & Vendas',
     tone: 'closer',
+    bookingConfig: { enabled: false },
+    storeConfig: {
+      presetId: 'suplementos_loja',
+      ...structuredClone(STORE_MENU_PRESETS.suplementos_loja)
+    },
     paymentMethods: 'PIX com desconto imediato, Cartão em até 6x sem juros e Entrega Motoboy no mesmo dia',
     deliveryAndWarranty: 'Produtos 100% originais lacrados c/ nota fiscal e entrega expressa no mesmo dia!',
     maxDiscountPercent: 10,
@@ -119,6 +356,12 @@ export const COMPANY_NICHE_TEMPLATES = {
     paymentMethods: 'PIX com 10% OFF à vista ou Cartão em até 12x',
     deliveryAndWarranty: 'Garantia de 1 ano em computadores/peças e 90 dias em serviços técnicos!',
     maxDiscountPercent: 10,
+    bookingConfig: { enabled: true, bookingLabel: 'Bancada / Assistência Técnica' },
+    storeConfig: {
+      presetId: 'hibrido_assistencia',
+      ...structuredClone(STORE_MENU_PRESETS.hibrido_assistencia),
+      menuLabels: { sales: 'Peças & PCs', agenda: 'Assistência' }
+    },
     welcomeMessage:
       '{{saudacao}}, {{cliente}}! Bem-vindo(a) à **{{empresa}}**! Aqui é {{atendente}}. Você procura **PC Gamer/Notebook**, **Peças & Periféricos** ou precisa de **Manutenção / Assistência Técnica**?',
     categories: ['PC Gamer & Notebooks', 'Peças & Upgrade', 'Periféricos', 'Serviços Técnicos'],
@@ -200,6 +443,10 @@ export const COMPANY_NICHE_TEMPLATES = {
     paymentMethods: 'PIX, Cartão de Crédito/Débito e Reembolso de Convênios',
     deliveryAndWarranty: 'Consultório climatizado, atendimento pontual com hora marcada e retorno incluso!',
     maxDiscountPercent: 10,
+    storeConfig: {
+      presetId: 'clinica_consultorio',
+      ...structuredClone(STORE_MENU_PRESETS.clinica_consultorio)
+    },
     welcomeMessage:
       '{{saudacao}}, {{cliente}}! Bem-vindo(a) à **{{empresa}}**! Aqui é {{atendente}}. Você gostaria de **marcar uma consulta / avaliação** ou ver nossos **procedimentos e valores**?',
     bookingConfig: {
@@ -271,6 +518,10 @@ export const COMPANY_NICHE_TEMPLATES = {
     paymentMethods: 'PIX, Cartão de Crédito/Débito e Assinatura VIP',
     deliveryAndWarranty: 'Ambiente climatizado, bebida cortesia e profissionais especialistas!',
     maxDiscountPercent: 10,
+    storeConfig: {
+      presetId: 'barbearia_pet_servicos',
+      ...structuredClone(STORE_MENU_PRESETS.barbearia_pet_servicos)
+    },
     welcomeMessage:
       '{{saudacao}}, {{cliente}}! Bem-vindo(a) à **{{empresa}}**! Quer **agendar seu horário hoje/amanhã** ou ver nossa **tabela de serviços e combos**?',
     bookingConfig: {
@@ -346,6 +597,11 @@ export const COMPANY_NICHE_TEMPLATES = {
     paymentMethods: 'PIX, Cartão em até 6x e Táxi Dog disponível',
     deliveryAndWarranty: 'Carinho total com seu pet, produtos hipoalergênicos e entrega expressa de rações!',
     maxDiscountPercent: 10,
+    storeConfig: {
+      presetId: 'barbearia_pet_servicos',
+      ...structuredClone(STORE_MENU_PRESETS.barbearia_pet_servicos),
+      menuLabels: { sales: 'Pet & Rações', agenda: 'Banho & Vet' }
+    },
     welcomeMessage:
       '{{saudacao}}, {{cliente}}! Aqui é {{atendente}}, do **{{empresa}}**! Você quer **agendar Banho & Tosa / Consulta Veterinária** ou pedir **Ração / Produtos no Delivery**?',
     bookingConfig: {
@@ -421,6 +677,11 @@ export const COMPANY_NICHE_TEMPLATES = {
     paymentMethods: 'PIX com desconto à vista ou Cartão em até 10x',
     deliveryAndWarranty: 'Peças originais com garantia, check-list em vídeo no WhatsApp e entrega no mesmo dia!',
     maxDiscountPercent: 10,
+    storeConfig: {
+      presetId: 'hibrido_assistencia',
+      ...structuredClone(STORE_MENU_PRESETS.hibrido_assistencia),
+      menuLabels: { sales: 'Serviços & Peças', agenda: 'Box / Revisão' }
+    },
     welcomeMessage:
       '{{saudacao}}, {{cliente}}! Bem-vindo(a) ao **{{empresa}}**! Quer **agendar revisão / lavagem / serviço** para seu veículo ou consultar **peças e valores**?',
     bookingConfig: {
@@ -483,6 +744,11 @@ export const COMPANY_NICHE_TEMPLATES = {
     paymentMethods: 'Financiamento Bancário, FGTS, Consórcio e Entrada Facilitada',
     deliveryAndWarranty: 'Assessoria jurídica completa da visita até a entrega das chaves!',
     maxDiscountPercent: 5,
+    storeConfig: {
+      presetId: 'hibrido_assistencia',
+      ...structuredClone(STORE_MENU_PRESETS.hibrido_assistencia),
+      menuLabels: { sales: 'Imóveis', agenda: 'Visitas' }
+    },
     welcomeMessage:
       '{{saudacao}}, {{cliente}}! Bem-vindo(a) à **{{empresa}}**! Você busca imóvel para **Comprar ou Alugar**? Posso te enviar nossas oportunidades ou **agendar uma visita presencial**!',
     bookingConfig: {
@@ -532,6 +798,11 @@ export const COMPANY_NICHE_TEMPLATES = {
     paymentMethods: 'PIX, Cartão de Crédito/Débito ou Parcelamento',
     deliveryAndWarranty: 'Atendimento com hora marcada, equipe qualificada e garantia total no serviço prestado',
     maxDiscountPercent: 10,
+    bookingConfig: { enabled: true },
+    storeConfig: {
+      presetId: 'barbearia_pet_servicos',
+      ...structuredClone(STORE_MENU_PRESETS.barbearia_pet_servicos)
+    },
     welcomeMessage:
       '{{saudacao}}, {{cliente}}! Bem-vindo(a) à **{{empresa}}**! Aqui é {{atendente}}. Quer ver nossa **tabela de serviços por categoria** ou já deseja **solicitar orçamento / agendar horário**?',
     categories: ['Serviços Avulsos', 'Manutenção & Suporte', 'Pacotes & Planos Mensais'],
@@ -600,6 +871,11 @@ export const COMPANY_NICHE_TEMPLATES = {
     paymentMethods: 'PIX com desconto à vista, Cartão de Crédito em até 12x e Link de Pagamento',
     deliveryAndWarranty: 'Envio rápido no mesmo dia c/ código de rastreio e garantia de troca grátis em 7 dias',
     maxDiscountPercent: 10,
+    bookingConfig: { enabled: false },
+    storeConfig: {
+      presetId: 'varejo_ecommerce',
+      ...structuredClone(STORE_MENU_PRESETS.varejo_ecommerce)
+    },
     welcomeMessage:
       '{{saudacao}}, {{cliente}}! Seja bem-vindo(a) à **{{empresa}}**! Aqui é {{atendente}}. Quer ver nosso **catálogo dividido por categorias** ou procura algum item específico hoje?',
     categories: ['Lançamentos', 'Mais Vendidos', 'Combos Promocionais'],
@@ -655,6 +931,11 @@ export const COMPANY_NICHE_TEMPLATES = {
     paymentMethods: 'PIX Copia-e-Cola (preparo imediato), Cartão na entrega ou Dinheiro',
     deliveryAndWarranty: 'Tempo médio de entrega de 30 a 45 minutos, quentinho e lacrado!',
     maxDiscountPercent: 10,
+    bookingConfig: { enabled: false },
+    storeConfig: {
+      presetId: 'delivery_cardapio',
+      ...structuredClone(STORE_MENU_PRESETS.delivery_cardapio)
+    },
     welcomeMessage:
       '{{saudacao}}, {{cliente}}! Bem-vindo(a) ao **{{empresa}}**! Quer ver nosso **cardápio completo por categoria** para já fazermos seu pedido?',
     categories: ['Combos do Dia', 'Lanches & Pizzas', 'Bebidas & Sobremesas'],
@@ -701,6 +982,11 @@ export const COMPANY_NICHE_TEMPLATES = {
     paymentMethods: 'PIX com desconto imediato ou Cartão em até 12x pelo Link Oficial',
     deliveryAndWarranty: 'Acesso liberado na hora no e-mail/WhatsApp + 7 dias de garantia incondicional',
     maxDiscountPercent: 15,
+    bookingConfig: { enabled: false },
+    storeConfig: {
+      presetId: 'infoproduto_digital',
+      ...structuredClone(STORE_MENU_PRESETS.infoproduto_digital)
+    },
     welcomeMessage:
       '{{saudacao}}, {{cliente}}! Aqui é {{atendente}}, especialista da **{{empresa}}**! Quer conhecer nossos **cursos e mentorias** disponíveis hoje?',
     categories: ['Cursos & Treinamentos', 'Mentorias VIP'],
@@ -722,10 +1008,72 @@ export const COMPANY_NICHE_TEMPLATES = {
     specificMessages: []
   },
 
+  farmacia: {
+    id: 'farmacia',
+    label: 'Farmácia, Manipulação & Perfumaria',
+    description: 'Sem Agenda! Venda rápida de medicamentos, manipulados, vitaminas e dermocosméticos c/ entrega motoboy.',
+    color: '#10b981',
+    businessNiche: 'Farmácia, Manipulação & Dermocosméticos',
+    attendantName: 'Fernanda',
+    attendantRole: 'Atendente Farmacêutica & Pedidos',
+    tone: 'friendly',
+    paymentMethods: 'PIX Copia-e-Cola, Cartão na entrega ou Link Online',
+    deliveryAndWarranty: 'Entrega expressa via motoboy em até 40 min na cidade e produtos lacrados!',
+    maxDiscountPercent: 10,
+    bookingConfig: { enabled: false },
+    storeConfig: {
+      presetId: 'varejo_ecommerce',
+      ...structuredClone(STORE_MENU_PRESETS.varejo_ecommerce),
+      menuLabels: { sales: 'Produtos & PIX', agenda: 'Agenda' },
+      operations: {
+        hasDelivery: true,
+        deliveryRegionAndTime: 'Motoboy rápido em até 40 minutos',
+        freeShippingThreshold: 120,
+        allowStorePickup: true,
+        pickupInstructions: 'Retirada rápida no balcão sem fila',
+        askDeliveryAddressOnBuy: true,
+        autoSuggestCombos: true,
+        orderVariationQuestion: 'Se precisar de receita ou dosagem específica, pode enviar foto por aqui!'
+      }
+    },
+    welcomeMessage:
+      '{{saudacao}}, {{cliente}}! Bem-vindo(a) à **{{empresa}}**! Aqui é {{atendente}}. Procura algum **medicamento, vitamina, manipulado ou dermocosmético** para entrega rápida hoje?',
+    categories: ['Vitaminas & Imunidade', 'Dermocosméticos', 'Fórmulas & Manipulados'],
+    catalog: [
+      {
+        id: 'prd-far-1',
+        name: 'Kit Imunidade Diária (Vitamina C + D3 + Zinco Quelato)',
+        category: 'Vitaminas & Imunidade',
+        itemType: 'product',
+        price: 89.9,
+        promoPrice: 74.9,
+        stock: 'Disponível',
+        imageUrl: '',
+        checkoutUrl: '',
+        active: true,
+        description: '60 cápsulas de alta absorção para reforço diário da imunidade e disposição.'
+      },
+      {
+        id: 'prd-far-2',
+        name: 'Protetor Solar Facial Toque Seco FPS 70',
+        category: 'Dermocosméticos',
+        itemType: 'product',
+        price: 79.9,
+        promoPrice: 69.9,
+        stock: 'Disponível',
+        imageUrl: '',
+        checkoutUrl: '',
+        active: true,
+        description: 'Controle de oleosidade por 12h, rápida absorção e proteção UVA/UVB.'
+      }
+    ],
+    specificMessages: []
+  },
+
   blank: {
     id: 'blank',
     label: 'Empresa em Branco (Criar Suas Categorias)',
-    description: 'Comece limpo e crie as categorias exatas do seu negócio.',
+    description: 'Comece limpo e escolha nos ajustes exatamente quais menus deseja exibir.',
     color: '#06b6d4',
     businessNiche: 'Comércio & Serviços',
     attendantName: 'Atendente',
@@ -734,6 +1082,10 @@ export const COMPANY_NICHE_TEMPLATES = {
     paymentMethods: 'PIX, Cartão de Crédito e Boleto',
     deliveryAndWarranty: 'Entrega rápida e garantia oficial',
     maxDiscountPercent: 10,
+    storeConfig: {
+      presetId: 'full_pro',
+      ...structuredClone(STORE_MENU_PRESETS.full_pro)
+    },
     welcomeMessage:
       '{{saudacao}}, {{cliente}}! Bem-vindo(a) à **{{empresa}}**! Aqui é {{atendente}}, como posso te ajudar hoje?',
     categories: ['Produtos', 'Serviços', 'Promoções'],

@@ -1,14 +1,23 @@
 # Dependencias
 node_modules/
+Versao-Cliente/node_modules/
 
 # Build de producao
 dist/
+Versao-Cliente/dist/
 
-# Sessao privada do WhatsApp e arquivos temporarios
-data/wa-session/
+# Bancos de dados locais, sessoes WhatsApp, chaves de assinatura e tokens
+data/*.json
+data/*.dat
 data/*.tmp
-*.log
+data/companies/
+data/wa-session/
+data/wa-sessions/
+Painel-Admin-Licencas/data/*.json
+Painel-Admin-Licencas/data/*.tmp
+Versao-Cliente/data/
 
-# Variaveis de ambiente e segredos
+# Logs e variaveis de ambiente
+*.log
 .env
 .env.*

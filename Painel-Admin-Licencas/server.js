@@ -9,6 +9,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'licenses-db.json');
+const KEYS_FILE = path.join(DATA_DIR, 'signing-keys.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const CLIENT_CONFIG_PATH = path.join(__dirname, '..', 'Versao-Cliente', 'config', 'license-config.json');
 
@@ -16,6 +17,125 @@ const PORT = Number(process.env.PORT || 4000);
 
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
+}
+
+// ============================================================================
+// 0. CRIPTOGRAFIA ASSIMÉTRICA (Ed25519) & AUTENTICAÇÃO DO PAINEL ADMIN
+// ============================================================================
+function loadOrCreateSigningKeys() {
+  if (fs.existsSync(KEYS_FILE)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(KEYS_FILE, 'utf-8'));
+      if (parsed.privateKeyPem && parsed.publicKeyPem && parsed.sessionSecret) {
+        return parsed;
+      }
+    } catch {}
+  }
+
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const bundle = {
+    privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }),
+    sessionSecret: crypto.randomBytes(32).toString('hex'),
+    generatedBootstrapPassword: `OMNI-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+    createdAt: new Date().toISOString()
+  };
+  fs.writeFileSync(KEYS_FILE, JSON.stringify(bundle, null, 2), 'utf-8');
+  return bundle;
+}
+
+const SIGNING_KEYS = loadOrCreateSigningKeys();
+
+function signLicenseReceipt(receiptObj) {
+  const payloadJson = JSON.stringify(receiptObj);
+  const sig = crypto.sign(null, Buffer.from(payloadJson, 'utf-8'), SIGNING_KEYS.privateKeyPem);
+  return {
+    payload: receiptObj,
+    signature: sig.toString('base64')
+  };
+}
+
+function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const hash = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return { salt, hash };
+}
+
+function verifyPassword(password, salt, expectedHash) {
+  if (!password || !salt || !expectedHash) return false;
+  try {
+    const computed = crypto.scryptSync(String(password), salt, 64);
+    const expected = Buffer.from(expectedHash, 'hex');
+    if (computed.length !== expected.length) return false;
+    return crypto.timingSafeEqual(computed, expected);
+  } catch {
+    return false;
+  }
+}
+
+function safeEqualStrings(a = '', b = '') {
+  const bufA = Buffer.from(String(a), 'utf-8');
+  const bufB = Buffer.from(String(b), 'utf-8');
+  if (bufA.length !== bufB.length || bufA.length === 0) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function createAdminSessionToken() {
+  const exp = Date.now() + 7 * 24 * 3600 * 1000; // 7 dias
+  const data = JSON.stringify({ role: 'vendor_admin', exp });
+  const sig = crypto
+    .createHmac('sha256', SIGNING_KEYS.sessionSecret)
+    .update(data)
+    .digest('hex');
+  return Buffer.from(JSON.stringify({ data, sig }), 'utf-8').toString('base64url');
+}
+
+function verifyAdminSessionToken(token = '') {
+  if (!token) return false;
+  try {
+    const parsed = JSON.parse(Buffer.from(String(token), 'base64url').toString('utf-8'));
+    const expectedSig = crypto
+      .createHmac('sha256', SIGNING_KEYS.sessionSecret)
+      .update(String(parsed.data || ''))
+      .digest('hex');
+    if (!safeEqualStrings(parsed.sig, expectedSig)) return false;
+    const payload = JSON.parse(parsed.data);
+    return payload.role === 'vendor_admin' && Number(payload.exp) > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function isDirectLocalRequest(req) {
+  const remote = req.socket?.remoteAddress || '';
+  const isLoopback =
+    remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
+  if (!isLoopback) return false;
+
+  // Se vier através de proxy reverso / túnel (Cloudflare, ngrok, Nginx), NÃO é acesso local direto!
+  if (
+    req.headers['x-forwarded-for'] ||
+    req.headers['cf-connecting-ip'] ||
+    req.headers['x-real-ip'] ||
+    req.headers['x-forwarded-host']
+  ) {
+    return false;
+  }
+
+  const host = String(req.headers.host || '').split(':')[0].toLowerCase();
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
+const loginAttemptsMap = new Map();
+function checkLoginRateLimit(ip) {
+  const now = Date.now();
+  const entry = loginAttemptsMap.get(ip) || { count: 0, resetAt: now + 60000 };
+  if (now > entry.resetAt) {
+    entry.count = 0;
+    entry.resetAt = now + 60000;
+  }
+  entry.count += 1;
+  loginAttemptsMap.set(ip, entry);
+  return entry.count <= 10;
 }
 
 // ============================================================================
@@ -101,17 +221,19 @@ const DEFAULT_DB = {
     merchantCity: 'SAO PAULO',
     supportWhatsApp: '5511999999999',
     graceDays: 0,
-    manualUnlockDefaultDays: 5, // Quando clicar em "Desbloquear s/ Pagar" num vencido, libera por X dias na hora!
+    manualUnlockDefaultDays: 5,
     globalBroadcastNotice: '',
     connectionMode: 'direct', // 'direct' | 'supabase'
     serverPublicUrl: 'http://localhost:4000',
     supabaseUrl: '',
     supabaseAnonKey: '',
-    // Integração Automática de Pagamentos (Mercado Pago / Asaas)
     autoPaymentProvider: 'none', // 'none' | 'mercadopago' | 'asaas'
     mercadoPagoAccessToken: '',
     asaasApiKey: '',
-    asaasEnvironment: 'production' // 'production' | 'sandbox'
+    asaasEnvironment: 'production',
+    webhookSecret: `whsec_${crypto.randomBytes(16).toString('hex')}`,
+    adminPasswordSalt: '',
+    adminPasswordHash: ''
   },
   licenses: [
     {
@@ -127,22 +249,21 @@ const DEFAULT_DB = {
       isLifetime: false,
       allowMultiCompany: false,
       maxMachines: 1,
-      machines: [], // [{ hwid, machineName, activatedAt, lastSeenAt }]
-      status: 'active', // 'active' | 'blocked'
-      trustUnlockUntil: null, // Liberação manual imediata mesmo se vencido sem pagar!
+      machines: [],
+      status: 'active',
+      trustUnlockUntil: null,
       expiresAt: addDaysISO(30),
-      clientNotice: '', // Aviso individual na tela deste cliente
-      pendingCharge: null, // { provider, paymentId, pixCopyPaste, amount, createdAt }
+      clientNotice: '',
+      pendingCharge: null,
       lastCheckAt: null,
       notes: 'Chave pronta para testar ativação, bloqueio e destravamento instantâneo!',
       createdAt: new Date().toISOString()
     }
   ],
-  payments: [] // Histórico financeiro: [{ id, licenseId, companyName, amount, method, type, paidAt, notes }]
+  payments: []
 };
 
 function normalizeLicenseItem(l) {
-  // Migra formato antigo (hwid string único) para lista multi-máquinas (machines[])
   let machines = Array.isArray(l.machines) ? l.machines : [];
   if (l.hwid && !machines.some(m => m.hwid === l.hwid)) {
     machines.push({
@@ -181,8 +302,15 @@ function loadDb() {
   if (fs.existsSync(DB_FILE)) {
     try {
       const parsed = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8'));
+      const mergedSettings = {
+        ...DEFAULT_DB.vendorSettings,
+        ...(parsed.vendorSettings || {})
+      };
+      if (!mergedSettings.webhookSecret) {
+        mergedSettings.webhookSecret = `whsec_${crypto.randomBytes(16).toString('hex')}`;
+      }
       return {
-        vendorSettings: { ...DEFAULT_DB.vendorSettings, ...(parsed.vendorSettings || {}) },
+        vendorSettings: mergedSettings,
         licenses: Array.isArray(parsed.licenses)
           ? parsed.licenses.map(normalizeLicenseItem)
           : DEFAULT_DB.licenses,
@@ -190,21 +318,54 @@ function loadDb() {
       };
     } catch {}
   }
-  fs.writeFileSync(DB_FILE, JSON.stringify(DEFAULT_DB, null, 2), 'utf-8');
-  return structuredClone(DEFAULT_DB);
+  const fresh = structuredClone(DEFAULT_DB);
+  fs.writeFileSync(DB_FILE, JSON.stringify(fresh, null, 2), 'utf-8');
+  return fresh;
 }
 
 let db = loadDb();
+let saveTimer = null;
 
-function saveDb() {
-  const tmp = DB_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2), 'utf-8');
-  fs.renameSync(tmp, DB_FILE);
+function flushDbSync() {
+  const payload = JSON.stringify(db, null, 2);
+  const tmp = `${DB_FILE}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, payload, 'utf-8');
+    fs.renameSync(tmp, DB_FILE);
+  } catch {
+    try {
+      fs.writeFileSync(DB_FILE, payload, 'utf-8');
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {}
+  }
 }
 
-function recordPayment({ lic, amount, method = 'PIX Manual', notes = '' }) {
+function saveDb() {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    flushDbSync();
+  }, 150);
+}
+
+process.on('SIGINT', () => {
+  if (saveTimer) flushDbSync();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  if (saveTimer) flushDbSync();
+  process.exit(0);
+});
+
+function hasGatewayPaymentAlreadyRecorded(externalTxId) {
+  if (!externalTxId) return false;
+  return (db.payments || []).some(p => p.externalTxId && p.externalTxId === String(externalTxId));
+}
+
+function recordPayment({ lic, amount, method = 'PIX Manual', notes = '', externalTxId = '' }) {
   const entry = {
     id: `pay-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    externalTxId: externalTxId ? String(externalTxId) : '',
     licenseId: lic.id,
     licenseKey: lic.key,
     companyName: lic.companyName,
@@ -217,15 +378,49 @@ function recordPayment({ lic, amount, method = 'PIX Manual', notes = '' }) {
   return entry;
 }
 
+function isRequestAuthenticatedAdmin(req) {
+  const authHeader = String(req.headers.authorization || '');
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const token = bearer || String(req.headers['x-admin-token'] || '').trim();
+
+  if (token && verifyAdminSessionToken(token)) {
+    return true;
+  }
+
+  const hasCustomPassword = Boolean(
+    db.vendorSettings.adminPasswordHash && db.vendorSettings.adminPasswordSalt
+  );
+  const envPassword = process.env.LICENSE_ADMIN_PASSWORD || '';
+
+  // Se não cadastrou senha personalizada ainda e o acesso é 100% local na máquina do vendedor, permite abrir direto.
+  // Se vier da internet/túnel/VPS, SEMPRE exige login (usando a senha cadastrada ou a senha gerada no terminal).
+  if (!hasCustomPassword && !envPassword && isDirectLocalRequest(req)) {
+    return true;
+  }
+
+  return false;
+}
+
+function validateAdminPasswordInput(passwordInput = '') {
+  const envPassword = process.env.LICENSE_ADMIN_PASSWORD || '';
+  if (envPassword && safeEqualStrings(passwordInput, envPassword)) {
+    return true;
+  }
+  const { adminPasswordSalt, adminPasswordHash } = db.vendorSettings;
+  if (adminPasswordHash && adminPasswordSalt) {
+    return verifyPassword(passwordInput, adminPasswordSalt, adminPasswordHash);
+  }
+  return safeEqualStrings(passwordInput, SIGNING_KEYS.generatedBootstrapPassword);
+}
+
 // ============================================================================
-// 3. COBRANÇA PIX DINÂMICA & VERIFICAÇÃO AUTOMÁTICA DE PAGAMENTO (MERCADO PAGO / ASAAS)
+// 3. COBRANÇA PIX DINÂMICA & VERIFICAÇÃO AUTOMÁTICA DE PAGAMENTO (MERCADO PAGO)
 // ============================================================================
 async function ensureDynamicPixChargeIfConfigured(lic) {
   const s = db.vendorSettings;
   const amount = Number(lic.monthlyPrice || 0);
   if (amount <= 0) return null;
 
-  // Reaproveita cobrança pendente criada nas últimas 12 horas para o mesmo valor
   if (
     lic.pendingCharge &&
     lic.pendingCharge.provider === s.autoPaymentProvider &&
@@ -235,7 +430,6 @@ async function ensureDynamicPixChargeIfConfigured(lic) {
     return lic.pendingCharge;
   }
 
-  // MERCADO PAGO PIX AUTOMÁTICO
   if (s.autoPaymentProvider === 'mercadopago' && s.mercadoPagoAccessToken?.trim()) {
     try {
       const token = s.mercadoPagoAccessToken.trim();
@@ -279,9 +473,6 @@ async function ensureDynamicPixChargeIfConfigured(lic) {
   return null;
 }
 
-/**
- * Consulta no Mercado Pago se o PIX pendente já foi pago pelo cliente -> Se sim, DESTRAVA SOZINHO!
- */
 async function checkAndAutoApprovePendingPayment(lic) {
   const s = db.vendorSettings;
   if (!lic.pendingCharge?.paymentId) return false;
@@ -291,8 +482,15 @@ async function checkAndAutoApprovePendingPayment(lic) {
     s.mercadoPagoAccessToken?.trim()
   ) {
     try {
+      const paymentId = String(lic.pendingCharge.paymentId);
+      if (hasGatewayPaymentAlreadyRecorded(`mp:${paymentId}`)) {
+        lic.pendingCharge = null;
+        saveDb();
+        return false;
+      }
+
       const r = await fetch(
-        `https://api.mercadopago.com/v1/payments/${encodeURIComponent(lic.pendingCharge.paymentId)}`,
+        `https://api.mercadopago.com/v1/payments/${encodeURIComponent(paymentId)}`,
         {
           headers: { Authorization: `Bearer ${s.mercadoPagoAccessToken.trim()}` }
         }
@@ -307,6 +505,7 @@ async function checkAndAutoApprovePendingPayment(lic) {
           lic.pendingCharge = null;
           recordPayment({
             lic,
+            externalTxId: `mp:${data.id}`,
             amount: paidAmount,
             method: 'PIX Automático (Mercado Pago)',
             notes: `Pagamento #${data.id} aprovado e liberado automaticamente!`
@@ -323,13 +522,12 @@ async function checkAndAutoApprovePendingPayment(lic) {
 }
 
 // ============================================================================
-// 4. AVALIAÇÃO INTELIGENTE DE STATUS DA LICENÇA (INCLUI DESBLOQUEIO EM CONFIANÇA!)
+// 4. AVALIAÇÃO INTELIGENTE DE STATUS DA LICENÇA
 // ============================================================================
 function evaluateLicenseRecord(lic) {
   const now = Date.now();
   const isBlockedManually = lic.status === 'blocked';
 
-  // Licença Vitalícia: nunca vence por data (só trava se você clicar em Bloquear Manualmente)
   if (lic.isLifetime && !isBlockedManually) {
     return {
       valid: true,
@@ -357,7 +555,7 @@ function evaluateLicenseRecord(lic) {
     computedStatus = 'expired';
     blockReason = `Sua assinatura mensal venceu em ${new Date(lic.expiresAt).toLocaleDateString('pt-BR')}. Pague via PIX abaixo para destravar automaticamente!`;
   } else if (inTrustOverride && isDateExpired) {
-    computedStatus = 'trust_unlocked'; // Venceu, não pagou ainda, mas você clicou em Desbloquear Manualmente!
+    computedStatus = 'trust_unlocked';
   }
 
   const valid = computedStatus === 'active' || computedStatus === 'trust_unlocked';
@@ -407,6 +605,8 @@ async function syncLicenseToSupabase(lic) {
     status: evalInfo.valid ? 'active' : 'blocked',
     expires_at: effectiveExp,
     hwid: lic.machines?.[0]?.hwid || '',
+    allow_multi_company: Boolean(lic.allowMultiCompany),
+    max_machines: Math.max(1, Number(lic.maxMachines || 1)),
     vendor_name: vendorName,
     vendor_pix_key: pixKey,
     vendor_city: merchantCity,
@@ -460,7 +660,8 @@ function writeClientFolderConfig() {
     supabaseAnonKey: s.supabaseAnonKey || '',
     vendorName: s.vendorName || 'Suporte Comercial',
     supportWhatsApp: s.supportWhatsApp || '',
-    vendorPixKey: s.pixKey || ''
+    vendorPixKey: s.pixKey || '',
+    licensePublicKey: SIGNING_KEYS.publicKeyPem
   };
 
   const dir = path.dirname(CLIENT_CONFIG_PATH);
@@ -499,7 +700,7 @@ function sendJson(res, status, obj) {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type'
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token, X-Webhook-Secret, Asaas-Access-Token'
   });
   res.end(JSON.stringify(obj));
 }
@@ -509,7 +710,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type'
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token, X-Webhook-Secret, Asaas-Access-Token'
     });
     return res.end();
   }
@@ -519,13 +720,40 @@ const server = http.createServer(async (req, res) => {
 
   try {
     // ------------------------------------------------------------------------
+    // A0) CHAVE PÚBLICA Ed25519 E LOGIN DO ADMINISTRADOR
+    // ------------------------------------------------------------------------
+    if (pathname === '/api/license/public-key' && req.method === 'GET') {
+      return sendJson(res, 200, { publicKeyPem: SIGNING_KEYS.publicKeyPem });
+    }
+
+    if (pathname === '/api/admin/login' && req.method === 'POST') {
+      const ip =
+        String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
+        req.socket?.remoteAddress ||
+        'unknown';
+      if (!checkLoginRateLimit(ip)) {
+        return sendJson(res, 429, {
+          error: 'Muitas tentativas de login. Aguarde 1 minuto e tente novamente.'
+        });
+      }
+      const body = await readJsonBody(req);
+      if (!validateAdminPasswordInput(body.password || '')) {
+        return sendJson(res, 401, { error: 'Senha de administrador incorreta.' });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        token: createAdminSessionToken()
+      });
+    }
+
+    // ------------------------------------------------------------------------
     // A) ENDPOINT CHAMADO AUTOMATICAMENTE PELO CLIENTE A CADA POUCOS SEGUNDOS
     // ------------------------------------------------------------------------
     if (pathname === '/api/license/verify' && req.method === 'POST') {
       const body = await readJsonBody(req);
       const keyClean = String(body.licenseKey || '').trim().toUpperCase();
       const hwid = String(body.hwid || '').trim();
-      const machineName = String(body.machineName || 'PC Cliente').trim();
+      const machineName = String(body.machineName || 'PC Cliente').trim().slice(0, 60);
 
       const lic = db.licenses.find(l => l.key.toUpperCase() === keyClean);
       if (!lic) {
@@ -538,7 +766,6 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      // Valida limite de computadores por chave (Multi-Máquinas)
       if (hwid) {
         const existingMachine = lic.machines.find(m => m.hwid === hwid);
         if (existingMachine) {
@@ -564,7 +791,6 @@ const server = http.createServer(async (req, res) => {
 
       lic.lastCheckAt = new Date().toISOString();
 
-      // Verifica se está bloqueada/vencida -> se tiver PIX Automático Mercado Pago, checa se já pagou!
       let evalInfo = evaluateLicenseRecord(lic);
       if (!evalInfo.valid) {
         const autoPaid = await checkAndAutoApprovePendingPayment(lic);
@@ -586,6 +812,23 @@ const server = http.createServer(async (req, res) => {
         .filter(Boolean)
         .join(' • ');
 
+      const serverTime = Date.now();
+      const signedReceipt = signLicenseReceipt({
+        licenseKey: lic.key,
+        hwid,
+        valid: evalInfo.valid,
+        computedStatus: evalInfo.computedStatus,
+        inTrustOverride: Boolean(evalInfo.inTrustOverride),
+        trustUnlockUntil: lic.trustUnlockUntil || null,
+        companyName: lic.companyName,
+        planName: lic.planName,
+        monthlyPrice: lic.monthlyPrice,
+        expiresAt: lic.expiresAt,
+        daysLeft: evalInfo.daysLeft,
+        allowMultiCompany: Boolean(lic.allowMultiCompany),
+        serverTime
+      });
+
       return sendJson(res, 200, {
         valid: evalInfo.valid,
         computedStatus: evalInfo.computedStatus,
@@ -603,22 +846,54 @@ const server = http.createServer(async (req, res) => {
         vendorPixKey: db.vendorSettings.pixKey,
         supportWhatsApp: db.vendorSettings.supportWhatsApp,
         pixCopyPaste: evalInfo.pixCopyPaste,
-        serverTime: Date.now()
+        serverTime,
+        signedReceipt,
+        publicKeyPem: SIGNING_KEYS.publicKeyPem
       });
     }
 
     // ------------------------------------------------------------------------
-    // B) WEBHOOK AUTOMÁTICO DE PAGAMENTOS (ASAAS / MERCADO PAGO / KIWIFY)
-    // Basta apontar o webhook do gateway para: POST http://SEU-SERVIDOR:4000/api/webhooks/payment
+    // B) WEBHOOK AUTOMÁTICO DE PAGAMENTOS (AUTENTICADO CONTRA FALSIFICAÇÃO)
     // ------------------------------------------------------------------------
     if (pathname === '/api/webhooks/payment' && req.method === 'POST') {
       const body = await readJsonBody(req);
 
-      // 1. Formato Asaas: { event: 'PAYMENT_RECEIVED' | 'PAYMENT_CONFIRMED', payment: { externalReference, customer, value, description } }
+      // 1. Mercado Pago Webhook: valida consultando diretamente a API oficial do Mercado Pago (server-to-server)
+      if (body.data?.id && db.vendorSettings.mercadoPagoAccessToken) {
+        const payId = String(body.data.id);
+        const targetLic = db.licenses.find(l => l.pendingCharge?.paymentId === payId);
+        if (targetLic) {
+          await checkAndAutoApprovePendingPayment(targetLic);
+          return sendJson(res, 200, { ok: true });
+        }
+      }
+
+      // Para Asaas / Kiwify / Kirvano, exige o segredo do Webhook (?token=... ou header x-webhook-secret / asaas-access-token)
+      const expectedSecret = String(db.vendorSettings.webhookSecret || '').trim();
+      const providedSecret = String(
+        url.searchParams.get('token') ||
+          req.headers['x-webhook-secret'] ||
+          req.headers['asaas-access-token'] ||
+          body.token ||
+          ''
+      ).trim();
+
+      if (!expectedSecret || !safeEqualStrings(providedSecret, expectedSecret)) {
+        return sendJson(res, 401, {
+          error: 'Webhook não autorizado. Informe o token secreto do webhook (?token=... ou header x-webhook-secret).'
+        });
+      }
+
+      // 2. Formato Asaas
       if (
         (body.event === 'PAYMENT_RECEIVED' || body.event === 'PAYMENT_CONFIRMED') &&
         body.payment
       ) {
+        const txId = `asaas:${body.payment.id || ''}`;
+        if (body.payment.id && hasGatewayPaymentAlreadyRecorded(txId)) {
+          return sendJson(res, 200, { ok: true, duplicate: true });
+        }
+
         const ref = String(body.payment.externalReference || body.payment.description || '');
         const lic = db.licenses.find(
           l =>
@@ -633,6 +908,7 @@ const server = http.createServer(async (req, res) => {
           lic.pendingCharge = null;
           recordPayment({
             lic,
+            externalTxId: body.payment.id ? txId : '',
             amount: Number(body.payment.value || lic.monthlyPrice),
             method: 'Webhook Automático (Asaas)',
             notes: `Fatura Asaas confirmada (${body.event})`
@@ -643,17 +919,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      // 2. Formato Mercado Pago Webhook: { type: 'payment', data: { id } }
-      if (body.data?.id && db.vendorSettings.mercadoPagoAccessToken) {
-        const payId = String(body.data.id);
-        const targetLic = db.licenses.find(l => l.pendingCharge?.paymentId === payId);
-        if (targetLic) {
-          await checkAndAutoApprovePendingPayment(targetLic);
-          return sendJson(res, 200, { ok: true });
-        }
-      }
-
-      // 3. Formato Genérico / Kiwify / Kirvano (busca por e-mail do comprador)
+      // 3. Formato Genérico / Kiwify / Kirvano
       const buyerEmail = String(
         body.Customer?.email || body.customer?.email || body.email || ''
       )
@@ -664,6 +930,12 @@ const server = http.createServer(async (req, res) => {
         body.status === 'APPROVED' ||
         body.status === 'paid';
       if (buyerEmail && orderApproved) {
+        const orderId = String(body.order_id || body.id || body.transaction_id || '');
+        const txKey = orderId ? `chk:${orderId}` : '';
+        if (txKey && hasGatewayPaymentAlreadyRecorded(txKey)) {
+          return sendJson(res, 200, { ok: true, duplicate: true });
+        }
+
         const lic = db.licenses.find(l => l.email?.toLowerCase() === buyerEmail);
         if (lic) {
           lic.expiresAt = addDaysISO(lic.billingCycleDays || 30, lic.expiresAt);
@@ -671,6 +943,7 @@ const server = http.createServer(async (req, res) => {
           lic.trustUnlockUntil = null;
           recordPayment({
             lic,
+            externalTxId: txKey,
             amount: lic.monthlyPrice,
             method: 'Webhook Checkout Online',
             notes: `Liberado pelo e-mail ${buyerEmail}`
@@ -685,15 +958,28 @@ const server = http.createServer(async (req, res) => {
     }
 
     // ------------------------------------------------------------------------
-    // C) ENDPOINTS DO PAINEL DO ADMINISTRADOR (SEU PC)
+    // C) PROTEÇÃO OBRIGATÓRIA DE TODAS AS ROTAS /api/admin/*
     // ------------------------------------------------------------------------
+    if (pathname.startsWith('/api/admin/')) {
+      if (!isRequestAuthenticatedAdmin(req)) {
+        return sendJson(res, 401, {
+          error: 'Autenticação necessária para acessar o Painel Mestre de Licenças.',
+          authRequired: true
+        });
+      }
+    }
+
     if (pathname === '/api/admin/bootstrap' && req.method === 'GET') {
       const enriched = db.licenses.map(l => ({
         ...l,
         ...evaluateLicenseRecord(l)
       }));
+      const { adminPasswordSalt, adminPasswordHash, ...safeVendorSettings } = db.vendorSettings;
       return sendJson(res, 200, {
-        vendorSettings: db.vendorSettings,
+        vendorSettings: {
+          ...safeVendorSettings,
+          hasAdminPassword: Boolean(adminPasswordHash && adminPasswordSalt)
+        },
         licenses: enriched,
         payments: db.payments || [],
         clientFolderDetected: fs.existsSync(path.join(__dirname, '..', 'Versao-Cliente'))
@@ -702,12 +988,26 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/admin/settings' && req.method === 'PUT') {
       const body = await readJsonBody(req);
-      db.vendorSettings = { ...db.vendorSettings, ...body };
-      saveDb();
+      const { newAdminPassword, adminPasswordHash: _h, adminPasswordSalt: _s, ...allowedSettings } = body;
+
+      db.vendorSettings = { ...db.vendorSettings, ...allowedSettings };
+
+      if (typeof newAdminPassword === 'string' && newAdminPassword.trim().length >= 4) {
+        const { salt, hash } = hashPassword(newAdminPassword.trim());
+        db.vendorSettings.adminPasswordSalt = salt;
+        db.vendorSettings.adminPasswordHash = hash;
+      }
+
+      flushDbSync();
       const updatedClientCfg = writeClientFolderConfig();
+      const { adminPasswordSalt, adminPasswordHash, ...safeVendorSettings } = db.vendorSettings;
       return sendJson(res, 200, {
         ok: true,
-        vendorSettings: db.vendorSettings,
+        vendorSettings: {
+          ...safeVendorSettings,
+          hasAdminPassword: Boolean(adminPasswordHash && adminPasswordSalt)
+        },
+        sessionToken: createAdminSessionToken(),
         updatedClientCfg
       });
     }
@@ -761,7 +1061,6 @@ const server = http.createServer(async (req, res) => {
       const lic = db.licenses.find(l => l.id === id);
       if (!lic) return sendJson(res, 404, { error: 'Licença não encontrada' });
 
-      // 1. PAGAMENTO CONFIRMADO MANUALMENTE (+30 dias ou X dias + registra no financeiro + destrava na hora!)
       if (body.action === 'confirm_payment') {
         const addD = Number(body.days || lic.billingCycleDays || 30);
         lic.expiresAt = addDaysISO(addD, lic.expiresAt);
@@ -774,48 +1073,35 @@ const server = http.createServer(async (req, res) => {
           method: body.method || 'PIX / Manual',
           notes: body.notes || `Renovação +${addD} dias`
         });
-      }
-      // 2. DESBLOQUEIO MANUAL IMEDIATO (MESMO SE VENCEU E NÃO PAGOU AINDA!)
-      else if (body.action === 'manual_unlock_now') {
+      } else if (body.action === 'manual_unlock_now') {
         const trustDays = Number(
           body.days ?? db.vendorSettings.manualUnlockDefaultDays ?? 5
         );
         lic.status = 'active';
         const now = Date.now();
         const expMs = new Date(lic.expiresAt).getTime();
-        // Se já estava vencida pela data, aplica liberação de confiança imediata p/ destravar na hora sem fingir pagamento!
         if (now > expMs) {
           const until = new Date(now + Math.max(1, trustDays) * 86400000);
           lic.trustUnlockUntil = until.toISOString();
         } else {
           lic.trustUnlockUntil = null;
         }
-      }
-      // 3. BLOQUEAR IMEDIATAMENTE (TRAVA A TELA E PAUSA OS ROBÔS DO CLIENTE NA HORA!)
-      else if (body.action === 'block_now') {
+      } else if (body.action === 'block_now') {
         lic.status = 'blocked';
         lic.trustUnlockUntil = null;
-      }
-      // 4. SIMULAR VENCIMENTO (PARA VOCÊ TESTAR O BLOQUEIO DE DATA VENCIDA)
-      else if (body.action === 'expire_now') {
+      } else if (body.action === 'expire_now') {
         lic.status = 'active';
         lic.isLifetime = false;
         lic.trustUnlockUntil = null;
         lic.expiresAt = new Date(Date.now() - 86400000).toISOString();
-      }
-      // 5. LIMPAR COMPUTADORES VINCULADOS (LIBERAR TROCA DE PC)
-      else if (body.action === 'reset_hwid') {
+      } else if (body.action === 'reset_hwid') {
         lic.machines = [];
-      }
-      // 6. REGENERAR NOVA CHAVE SERIAL PARA ESTE CLIENTE
-      else if (body.action === 'regenerate_key') {
+      } else if (body.action === 'regenerate_key') {
         const oldKey = lic.key;
         lic.key = generateLicenseKey(db.vendorSettings.keyPrefix || 'OMNI');
         lic.machines = [];
         await deleteLicenseFromSupabase(oldKey);
-      }
-      // 7. EDIÇÃO GERAL DOS DADOS DO CLIENTE (nome, valor, data vencimento, aviso na tela, nº PCs, plano agência)
-      else if (body.action === 'edit_details') {
+      } else if (body.action === 'edit_details') {
         if (body.companyName !== undefined) lic.companyName = String(body.companyName).trim();
         if (body.ownerName !== undefined) lic.ownerName = String(body.ownerName).trim();
         if (body.email !== undefined) lic.email = String(body.email).trim();
@@ -881,8 +1167,13 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, () => {
   writeClientFolderConfig();
   const appUrl = `http://localhost:${PORT}`;
+  const hasCustomPwd = Boolean(db.vendorSettings.adminPasswordHash);
   console.log(`\n========================================================`);
   console.log(` PAINEL MESTRE DE LICENCAS PRO RODANDO EM: ${appUrl}`);
+  if (!hasCustomPwd) {
+    console.log(` [SEGURANCA] Senha provisória p/ acesso remoto: ${SIGNING_KEYS.generatedBootstrapPassword}`);
+    console.log(` (Defina sua senha personalizada na aba "Meu PIX & Nuvem")`);
+  }
   console.log(`========================================================\n`);
 
   if (process.argv.includes('--open')) {

@@ -22,7 +22,9 @@ import {
   Heart,
   Wrench,
   Home,
-  Calendar
+  Calendar,
+  Sliders,
+  Pill
 } from 'lucide-react';
 
 const TEMPLATE_ICONS = {
@@ -32,6 +34,7 @@ const TEMPLATE_ICONS = {
   oficina: Wrench,
   imobiliaria: Home,
   suplementos: Dumbbell,
+  farmacia: Pill,
   informatica: Monitor,
   loja: Store,
   servicos: Stethoscope,
@@ -89,7 +92,8 @@ export default function MultiCompanyTab({
   onCreateCompany,
   onToggleCompanyBot,
   onDeleteCompany,
-  onNavigate
+  onNavigate,
+  onOpenMenusConfig
 }) {
   const companies = db.companies || [];
   const activeCompanyId = db.activeCompanyId || 'comp-main';
@@ -201,11 +205,22 @@ export default function MultiCompanyTab({
                       >
                         <Icon className="w-4 h-4" />
                       </div>
-                      {selected && (
-                        <span className="w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center">
-                          <Check className="w-3 h-3" />
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[9.5px] font-bold ${
+                            tpl.bookingConfig?.enabled === false
+                              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                              : 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                          }`}
+                        >
+                          {tpl.bookingConfig?.enabled === false ? 'Sem Agenda' : 'Com Agenda'}
                         </span>
-                      )}
+                        {selected && (
+                          <span className="w-5 h-5 rounded-full bg-emerald-500 text-white flex items-center justify-center">
+                            <Check className="w-3 h-3" />
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div>
                       <div className="font-bold text-xs leading-snug">{tpl.label}</div>
@@ -447,20 +462,34 @@ export default function MultiCompanyTab({
                   className="py-2 px-3 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-700 text-xs font-semibold flex items-center gap-1"
                   title="Editar Catálogo e PIX desta empresa"
                 >
-                  <ShoppingBag className="w-3.5 h-3.5 text-emerald-400" /> Catálogo & PIX
+                  <ShoppingBag className="w-3.5 h-3.5 text-emerald-400" /> {comp.salesLabel || 'Catálogo & PIX'}
                 </button>
 
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (!isCurrent) await onSelectCompany(comp.id);
-                    onNavigate?.('agenda');
-                  }}
-                  className="py-2 px-3 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-700 text-xs font-semibold flex items-center gap-1"
-                  title="Abrir Agenda de Consultas e Atendimentos desta empresa"
-                >
-                  <Calendar className="w-3.5 h-3.5 text-amber-400" /> Agenda
-                </button>
+                {comp.hasAgenda !== false ? (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!isCurrent) await onSelectCompany(comp.id);
+                      onNavigate?.('agenda');
+                    }}
+                    className="py-2 px-3 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-700 text-xs font-semibold flex items-center gap-1"
+                    title="Abrir Agenda de Consultas e Atendimentos desta empresa"
+                  >
+                    <Calendar className="w-3.5 h-3.5 text-amber-400" /> {comp.agendaLabel || 'Agenda'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!isCurrent) await onSelectCompany(comp.id);
+                      onOpenMenusConfig?.();
+                    }}
+                    className="py-2 px-3 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-700 text-xs font-semibold flex items-center gap-1"
+                    title="Personalizar quais menus aparecem nesta loja"
+                  >
+                    <Sliders className="w-3.5 h-3.5 text-emerald-400" /> Menus
+                  </button>
+                )}
 
                 <button
                   type="button"

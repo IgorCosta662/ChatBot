@@ -18,7 +18,8 @@ import {
   Building2,
   Plus,
   Calendar,
-  Bell
+  Bell,
+  Lock
 } from 'lucide-react';
 import ChatStudioView from './components/ChatStudioView.jsx';
 import BotsControlCenterView from './components/BotsControlCenterView.jsx';
@@ -44,6 +45,34 @@ export default function App() {
   const [errorBanner, setErrorBanner] = useState('');
   const [darkMode, setDarkMode] = useState(true);
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [authPrompt, setAuthPrompt] = useState(null); // { reason, message }
+  const [loginPwd, setLoginPwd] = useState('');
+  const [loginErr, setLoginErr] = useState('');
+
+  useEffect(() => {
+    const onAuthReq = e => {
+      setAuthPrompt(
+        e.detail || {
+          reason: 'password_required',
+          message: 'Faça login com sua Senha de Administrador.'
+        }
+      );
+    };
+    window.addEventListener('omnibot:auth-required', onAuthReq);
+    return () => window.removeEventListener('omnibot:auth-required', onAuthReq);
+  }, []);
+
+  useEffect(() => {
+    if (db?.activeCompanyId) {
+      window.__OMNIBOT_ACTIVE_COMPANY__ = db.activeCompanyId;
+    }
+    const enabled = db?.storeConfig?.enabledMenus;
+    if (enabled && activeNav !== 'settings' && enabled[activeNav] === false) {
+      const order = ['whatsapp', 'inbox', 'sales', 'studio', 'bots', 'manychat', 'settings'];
+      const fallback = order.find(id => id === 'settings' || enabled[id] !== false) || 'settings';
+      setActiveNav(fallback);
+    }
+  }, [db?.activeCompanyId, db?.storeConfig]);
 
   useEffect(() => {
     const onKey = e => {
@@ -68,7 +97,12 @@ export default function App() {
 
   const fetchBootstrap = async () => {
     const res = await fetch('/api/bootstrap');
+    if (res.status === 401) return;
     const data = await res.json();
+    if (data.activeCompanyId) {
+      window.__OMNIBOT_ACTIVE_COMPANY__ = data.activeCompanyId;
+    }
+    setAuthPrompt(null);
     setDb(data);
     setTelegramStatus(data.telegramStatus || { running: false });
     if (!activeConvId && data.conversations?.length > 0) {
@@ -79,6 +113,7 @@ export default function App() {
   const refreshInboxFast = async () => {
     try {
       const res = await fetch('/api/inbox');
+      if (!res.ok) return;
       const data = await res.json();
       setDb(prev =>
         prev
@@ -101,6 +136,64 @@ export default function App() {
     const interval = setInterval(refreshInboxFast, 2500);
     return () => clearInterval(interval);
   }, []);
+
+  if (authPrompt) {
+    const isBlockedNoPwd = authPrompt.reason === 'remote_blocked_no_password';
+    return (
+      <div className="min-h-screen w-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-800 p-7 shadow-2xl space-y-5 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-indigo-600 mx-auto flex items-center justify-center text-white shadow-lg">
+            <Lock className="w-7 h-7" />
+          </div>
+          <div>
+            <h1 className="text-xl font-extrabold">Acesso Protegido — OmniBot Studio</h1>
+            <p className="text-xs text-slate-400 mt-2 leading-relaxed">
+              {authPrompt.message || 'Informe a Senha de Administrador para acessar o painel.'}
+            </p>
+          </div>
+          {!isBlockedNoPwd && (
+            <form
+              onSubmit={async e => {
+                e.preventDefault();
+                setLoginErr('');
+                const r = await fetch('/api/auth/login', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ password: loginPwd })
+                });
+                const data = await r.json();
+                if (!r.ok || !data.token) {
+                  setLoginErr(data.error || 'Senha incorreta.');
+                  return;
+                }
+                localStorage.setItem('omnibot_studio_token', data.token);
+                setLoginPwd('');
+                setAuthPrompt(null);
+                await fetchBootstrap();
+              }}
+              className="space-y-3"
+            >
+              <input
+                type="password"
+                required
+                value={loginPwd}
+                onChange={e => setLoginPwd(e.target.value)}
+                placeholder="Senha de Administrador"
+                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-center font-bold focus:outline-none focus:border-indigo-500"
+              />
+              {loginErr && <p className="text-xs text-rose-400 font-semibold">{loginErr}</p>}
+              <button
+                type="submit"
+                className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition"
+              >
+                Entrar no Painel
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (!db) {
     return (
@@ -344,6 +437,7 @@ export default function App() {
     });
     const data = await res.json();
     if (data.bootstrap) {
+      window.__OMNIBOT_ACTIVE_COMPANY__ = data.bootstrap.activeCompanyId || companyId;
       setDb(data.bootstrap);
       setTelegramStatus(data.bootstrap.telegramStatus || { running: false });
       setActiveConvId(data.bootstrap.conversations?.[0]?.id || null);
@@ -360,6 +454,7 @@ export default function App() {
     });
     const data = await res.json();
     if (data.bootstrap) {
+      window.__OMNIBOT_ACTIVE_COMPANY__ = data.bootstrap.activeCompanyId || companyId;
       setDb(data.bootstrap);
       setTelegramStatus(data.bootstrap.telegramStatus || { running: false });
       setActiveConvId(data.bootstrap.conversations?.[0]?.id || null);
@@ -395,7 +490,10 @@ export default function App() {
 
   const totalUnreadInbox = (db.inbox || []).reduce((acc, t) => acc + (t.unread || 0), 0);
 
-  const navItems = [
+  const enabledMenus = db.storeConfig?.enabledMenus || {};
+  const customLabels = db.storeConfig?.menuLabels || {};
+
+  const allNavItems = [
     { id: 'studio', label: 'Chat Studio', icon: MessageSquare },
     { id: 'multiscreen', label: 'Multi-Telas', icon: LayoutGrid, dot: true },
     {
@@ -411,10 +509,14 @@ export default function App() {
       dot: db.settings?.globalAutoReply !== false
     },
     { id: 'manychat', label: 'ManyChat', icon: GitBranch },
-    { id: 'sales', label: 'Vendas & PIX', icon: ShoppingBag },
+    {
+      id: 'sales',
+      label: customLabels.sales?.trim() || 'Vendas & PIX',
+      icon: ShoppingBag
+    },
     {
       id: 'agenda',
-      label: 'Agenda',
+      label: customLabels.agenda?.trim() || 'Agenda',
       icon: Calendar,
       badge: (db.appointments || []).filter(
         a => a.status !== 'Cancelado' && a.status !== 'Concluído'
@@ -426,6 +528,10 @@ export default function App() {
     { id: 'channels', label: 'Widget/Canais', icon: Globe },
     { id: 'settings', label: 'Empresa/IA', icon: Settings }
   ];
+
+  const navItems = allNavItems.filter(
+    item => item.id === 'settings' || enabledMenus[item.id] !== false
+  );
 
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100">
@@ -844,6 +950,14 @@ export default function App() {
               });
               fetchBootstrap();
             }}
+            onSaveStoreConfig={async storeCfg => {
+              await fetch('/api/store-config', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(storeCfg)
+              });
+              await fetchBootstrap();
+            }}
             onSaveHumanProfile={async hp => {
               await fetch('/api/human-profile', {
                 method: 'PUT',
@@ -886,6 +1000,19 @@ export default function App() {
             onResetDb={async () => {
               await fetch('/api/admin/reset', { method: 'POST' });
               fetchBootstrap();
+            }}
+            onSaveSecurity={async secPayload => {
+              const r = await fetch('/api/auth/security', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(secPayload)
+              });
+              const data = await r.json();
+              if (data.sessionToken) {
+                localStorage.setItem('omnibot_studio_token', data.sessionToken);
+              }
+              await fetchBootstrap();
+              return data;
             }}
             onSelectCompany={handleSelectCompany}
             onCreateCompany={handleCreateCompany}

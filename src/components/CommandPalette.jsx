@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Search, Zap, MessageSquare, Smartphone, ShoppingBag, Inbox, Settings, X } from 'lucide-react';
+import { Search, Zap, MessageSquare, Smartphone, ShoppingBag, Inbox, Settings, Calendar, X } from 'lucide-react';
 
 export default function CommandPalette({
   open,
@@ -18,14 +18,21 @@ export default function CommandPalette({
 
   if (!open) return null;
 
+  const enabledMenus = db.storeConfig?.enabledMenus || {};
+  const isEnabled = id => id === 'settings' || enabledMenus[id] !== false;
+
   const actions = [
-    {
-      id: 'act-new-chat',
-      label: 'Iniciar Nova Conversa no Chat Studio',
-      group: 'Ações Rápidas',
-      icon: MessageSquare,
-      run: () => onCreateConversation()
-    },
+    ...(isEnabled('studio')
+      ? [
+          {
+            id: 'act-new-chat',
+            label: 'Iniciar Nova Conversa no Chat Studio',
+            group: 'Ações Rápidas',
+            icon: MessageSquare,
+            run: () => onCreateConversation()
+          }
+        ]
+      : []),
     {
       id: 'act-bots-on',
       label: 'Ligar TODOS os Bots no Automático 24/7',
@@ -40,51 +47,80 @@ export default function CommandPalette({
       icon: Zap,
       run: () => onToggleBot('all', false)
     },
-    {
-      id: 'nav-bots',
-      label: 'Abrir Central de Acionamento de Bots (WhatsApp / Instagram / Telegram)',
-      group: 'Navegação',
-      icon: Zap,
-      run: () => onNavigate('bots')
-    },
-    {
-      id: 'nav-wa',
-      label: 'Abrir QR Code Direto do WhatsApp',
-      group: 'Navegação',
-      icon: Smartphone,
-      run: () => onNavigate('whatsapp')
-    },
-    {
-      id: 'nav-sales',
-      label: 'Abrir Catálogo de Produtos, Gerador PIX & Campanhas',
-      group: 'Navegação',
-      icon: ShoppingBag,
-      run: () => onNavigate('sales')
-    },
-    {
-      id: 'nav-inbox',
-      label: 'Abrir Inbox Ao Vivo & Kanban CRM de Leads',
-      group: 'Navegação',
-      icon: Inbox,
-      run: () => onNavigate('inbox')
-    },
+    ...(isEnabled('bots')
+      ? [
+          {
+            id: 'nav-bots',
+            label: 'Abrir Central de Acionamento de Bots (WhatsApp / Instagram / Telegram)',
+            group: 'Navegação',
+            icon: Zap,
+            run: () => onNavigate('bots')
+          }
+        ]
+      : []),
+    ...(isEnabled('whatsapp')
+      ? [
+          {
+            id: 'nav-wa',
+            label: 'Abrir QR Code Direto do WhatsApp',
+            group: 'Navegação',
+            icon: Smartphone,
+            run: () => onNavigate('whatsapp')
+          }
+        ]
+      : []),
+    ...(isEnabled('sales')
+      ? [
+          {
+            id: 'nav-sales',
+            label: `Abrir ${db.storeConfig?.menuLabels?.sales || 'Catálogo, Vendas & PIX'}`,
+            group: 'Navegação',
+            icon: ShoppingBag,
+            run: () => onNavigate('sales')
+          }
+        ]
+      : []),
+    ...(isEnabled('agenda')
+      ? [
+          {
+            id: 'nav-agenda',
+            label: `Abrir ${db.storeConfig?.menuLabels?.agenda || 'Agenda de Consultas & Horários'}`,
+            group: 'Navegação',
+            icon: Calendar,
+            run: () => onNavigate('agenda')
+          }
+        ]
+      : []),
+    ...(isEnabled('inbox')
+      ? [
+          {
+            id: 'nav-inbox',
+            label: 'Abrir Inbox Ao Vivo & Kanban CRM de Leads',
+            group: 'Navegação',
+            icon: Inbox,
+            run: () => onNavigate('inbox')
+          }
+        ]
+      : []),
     {
       id: 'nav-settings',
-      label: 'Configurar Empresa, Atendente Virtual & Chaves de IA',
+      label: 'Configurar Empresa, Menus da Loja & Chaves de IA',
       group: 'Navegação',
       icon: Settings,
       run: () => onNavigate('settings')
     },
-    ...(db.conversations || []).map(c => ({
-      id: `conv-${c.id}`,
-      label: `Conversa: ${c.title}`,
-      group: 'Conversas Recentes',
-      icon: MessageSquare,
-      run: () => {
-        onSelectConversation(c.id);
-        onNavigate('studio');
-      }
-    }))
+    ...(isEnabled('studio')
+      ? (db.conversations || []).map(c => ({
+          id: `conv-${c.id}`,
+          label: `Conversa: ${c.title}`,
+          group: 'Conversas Recentes',
+          icon: MessageSquare,
+          run: () => {
+            onSelectConversation(c.id);
+            onNavigate('studio');
+          }
+        }))
+      : [])
   ];
 
   const filtered = actions.filter(a =>

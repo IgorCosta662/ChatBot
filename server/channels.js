@@ -238,7 +238,11 @@ export async function handleIncomingChannelMessage({
     db,
     userMessage: text,
     customerName: thread.customerName,
-    customerContact: thread.customerContact
+    customerContact: thread.customerContact,
+    awaitingBookingSlot: Boolean(thread.awaitingBookingSlot),
+    onSetAwaitingSlot: val => {
+      thread.awaitingBookingSlot = Boolean(val);
+    }
   });
 
   let replyText = '';

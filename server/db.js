@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { COMPANY_NICHE_TEMPLATES } from './companyTemplates.js';
+import { COMPANY_NICHE_TEMPLATES, STORE_MENU_PRESETS, ALL_MENU_DEFAULT } from './companyTemplates.js';
 import { DEFAULT_BOOKING_CONFIG } from './bookingEngine.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -755,6 +755,7 @@ Como posso ajudar você hoje? Digite **`/`** no campo de mensagem para abrir os 
       personaId: 'omnibot'
     }
   },
+  storeConfig: structuredClone(STORE_MENU_PRESETS.full_pro),
   analytics: {
     totalMessages: 14,
     ragHits: 6,
@@ -790,6 +791,65 @@ Como posso ajudar você hoje? Digite **`/`** no campo de mensagem para abrir os 
 
 const dbCacheMap = new Map();
 let registryCache = null;
+const pendingDbTimers = new Map();
+const activeWritesMap = new Map();
+let pendingRegistryTimer = null;
+
+async function writeJsonAtomicAsync(targetPath, dataObj) {
+  const prev = activeWritesMap.get(targetPath) || Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      const payload = JSON.stringify(dataObj, null, 2);
+      const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+      try {
+        await fs.promises.writeFile(tmpPath, payload, 'utf-8');
+        await fs.promises.rename(tmpPath, targetPath);
+      } catch {
+        // Fallback seguro no Windows caso rename colida com antivírus/lock momentâneo (EPERM/EBUSY)
+        await fs.promises.writeFile(targetPath, payload, 'utf-8').catch(() => {});
+        await fs.promises.unlink(tmpPath).catch(() => {});
+      }
+    });
+  activeWritesMap.set(targetPath, next);
+  return next;
+}
+
+function writeJsonAtomicSync(targetPath, dataObj) {
+  const payload = JSON.stringify(dataObj, null, 2);
+  const tmpPath = `${targetPath}.${process.pid}.sync.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, payload, 'utf-8');
+    fs.renameSync(tmpPath, targetPath);
+  } catch {
+    try {
+      fs.writeFileSync(targetPath, payload, 'utf-8');
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {}
+  }
+}
+
+export function flushAllDbsSync() {
+  for (const [cid, timer] of pendingDbTimers.entries()) {
+    clearTimeout(timer);
+    pendingDbTimers.delete(cid);
+    const db = dbCacheMap.get(cid);
+    if (db) {
+      writeJsonAtomicSync(getCompanyFilePath(cid), db);
+    }
+  }
+  if (pendingRegistryTimer) {
+    clearTimeout(pendingRegistryTimer);
+    pendingRegistryTimer = null;
+    if (registryCache) {
+      writeJsonAtomicSync(REGISTRY_PATH, registryCache);
+    }
+  }
+}
+
+process.on('exit', () => {
+  flushAllDbsSync();
+});
 
 function sanitizeCompanyId(id = '') {
   return String(id || '').replace(/[^a-zA-Z0-9_-]/g, '') || 'comp-main';
@@ -849,6 +909,23 @@ function hydrateCompanyDb(parsed = {}) {
       ...DEFAULT_BOOKING_CONFIG,
       ...(parsed.bookingConfig || {})
     },
+    storeConfig: {
+      ...base.storeConfig,
+      ...(parsed.storeConfig || {}),
+      menuLabels: {
+        ...base.storeConfig.menuLabels,
+        ...(parsed.storeConfig?.menuLabels || {})
+      },
+      enabledMenus: {
+        ...ALL_MENU_DEFAULT,
+        ...(parsed.storeConfig?.enabledMenus || {}),
+        settings: true
+      },
+      operations: {
+        ...base.storeConfig.operations,
+        ...(parsed.storeConfig?.operations || {})
+      }
+    },
     appointments: parsed.appointments ?? base.appointments,
     manychatFlows: parsed.manychatFlows ?? base.manychatFlows,
     botLogs: parsed.botLogs ?? base.botLogs
@@ -857,9 +934,13 @@ function hydrateCompanyDb(parsed = {}) {
 
 function saveRegistry() {
   if (!registryCache) return;
-  const tmp = REGISTRY_PATH + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(registryCache, null, 2), 'utf-8');
-  fs.renameSync(tmp, REGISTRY_PATH);
+  if (pendingRegistryTimer) clearTimeout(pendingRegistryTimer);
+  pendingRegistryTimer = setTimeout(() => {
+    pendingRegistryTimer = null;
+    if (registryCache) {
+      writeJsonAtomicAsync(REGISTRY_PATH, registryCache);
+    }
+  }, 150);
 }
 
 export function getRegistry() {
@@ -956,19 +1037,31 @@ export function saveDb(companyId = null) {
   const db = dbCacheMap.get(targetId);
   if (!db) return;
 
-  const filePath = getCompanyFilePath(targetId);
-  const tmpPath = filePath + '.tmp';
-  fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf-8');
-  fs.renameSync(tmpPath, filePath);
-
-  // Mantém metadados sincronizados no registro global de empresas
+  // Mantém metadados sincronizados no registro global de empresas em memória
   const reg = getRegistry();
   const entry = reg.companies.find(c => c.id === targetId);
   if (entry) {
-    entry.name = db.settings?.companyName || entry.name;
-    entry.niche = db.humanProfile?.businessNiche || entry.niche;
-    saveRegistry();
+    const nextName = db.settings?.companyName || entry.name;
+    const nextNiche = db.humanProfile?.businessNiche || entry.niche;
+    if (entry.name !== nextName || entry.niche !== nextNiche) {
+      entry.name = nextName;
+      entry.niche = nextNiche;
+      saveRegistry();
+    }
   }
+
+  // Debounce assíncrono (200ms) por empresa para eliminar travamento de Event Loop e EPERM no Windows
+  if (pendingDbTimers.has(targetId)) {
+    clearTimeout(pendingDbTimers.get(targetId));
+  }
+  const timer = setTimeout(() => {
+    pendingDbTimers.delete(targetId);
+    const latestDb = dbCacheMap.get(targetId);
+    if (latestDb) {
+      writeJsonAtomicAsync(getCompanyFilePath(targetId), latestDb);
+    }
+  }, 200);
+  pendingDbTimers.set(targetId, timer);
 }
 
 export function resetDb(newData = null, companyId = null) {
@@ -998,6 +1091,11 @@ export function listCompanies() {
       leadsCount: (cdb.leads || []).length,
       inboxCount: (cdb.inbox || []).length,
       unreadCount: (cdb.inbox || []).reduce((acc, t) => acc + (t.unread || 0), 0),
+      hasAgenda:
+        cdb.storeConfig?.enabledMenus?.agenda !== false && cdb.bookingConfig?.enabled !== false,
+      presetId: cdb.storeConfig?.presetId || 'full_pro',
+      salesLabel: cdb.storeConfig?.menuLabels?.sales || 'Catálogo & PIX',
+      agendaLabel: cdb.storeConfig?.menuLabels?.agenda || 'Agenda',
       createdAt: entry.createdAt
     };
   });
@@ -1054,10 +1152,28 @@ export function createCompany({
     welcomeMessage: tpl.welcomeMessage || fresh.humanProfile.welcomeMessage
   };
 
+  fresh.storeConfig = tpl.storeConfig
+    ? structuredClone({
+        ...STORE_MENU_PRESETS.full_pro,
+        ...tpl.storeConfig,
+        enabledMenus: {
+          ...ALL_MENU_DEFAULT,
+          ...(tpl.storeConfig.enabledMenus || {}),
+          settings: true
+        }
+      })
+    : structuredClone(STORE_MENU_PRESETS.full_pro);
+
+  const shouldEnableBooking =
+    tpl.bookingConfig?.enabled !== undefined
+      ? Boolean(tpl.bookingConfig.enabled)
+      : fresh.storeConfig.enabledMenus.agenda !== false;
+
   fresh.bookingConfig = tpl.bookingConfig
-    ? structuredClone({ ...DEFAULT_BOOKING_CONFIG, ...tpl.bookingConfig })
+    ? structuredClone({ ...DEFAULT_BOOKING_CONFIG, ...tpl.bookingConfig, enabled: shouldEnableBooking })
     : structuredClone({
         ...DEFAULT_BOOKING_CONFIG,
+        enabled: shouldEnableBooking,
         professionals: [{ id: 'prof-1', name: att, specialty: niche }]
       });
 

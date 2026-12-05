@@ -166,10 +166,13 @@ export function formatCatalogShowcase(
     return `**R$ ${regular.toFixed(2)}**`;
   };
 
+  const agendaEnabledForStore =
+    db.storeConfig?.enabledMenus?.agenda !== false && db.bookingConfig?.enabled !== false;
+
   // 1) Ficha individual se o cliente pediu um produto/serviço exato
   if (highlightProduct) {
     const p = highlightProduct;
-    const isService = p.itemType === 'service';
+    const isService = p.itemType === 'service' && agendaEnabledForStore;
     const lines = [];
     if ((channel === 'studio' || channel === 'widget') && p.imageUrl?.startsWith('http')) {
       lines.push(`![${p.name}](${p.imageUrl})\n`);
@@ -181,6 +184,13 @@ export function formatCatalogShowcase(
     }
     if (p.description) {
       lines.push(`- **Detalhes:** ${p.description}`);
+    }
+    if (Number(db.storeConfig?.operations?.freeShippingThreshold) > 0) {
+      lines.push(
+        `- **Frete Especial:** Frete Grátis acima de **R$ ${Number(
+          db.storeConfig.operations.freeShippingThreshold
+        ).toFixed(2)}**!`
+      );
     }
     if (p.checkoutUrl) {
       lines.push(`- **Link Direto / Cartão:** ${p.checkoutUrl}`);
@@ -252,9 +262,10 @@ export function formatCatalogShowcase(
     sections.push(`**[${catName.toUpperCase()}]**\n${rows}`);
   }
 
+  const ctaVerb = agendaEnabledForStore ? 'pedir ou agendar' : 'fazer seu pedido';
   return `${getGreetingByHour()}! Aqui é ${attendant}, da **${company}**! Confira nosso **Catálogo Oficial dividido por Categorias**:\n\n${sections.join(
     '\n\n━━━━━━━━━━━━━━\n\n'
-  )}\n\n**Para pedir ou agendar agora**, basta responder com o **número do item** (ex: *"Quero o 1"*) ou o nome da categoria! Qual opção te interessou mais?`;
+  )}\n\n**Para ${ctaVerb} agora**, basta responder com o **número do item** (ex: *"Quero o 1"*) ou o nome da categoria! Qual opção te interessou mais?`;
 }
 
 /**
@@ -282,12 +293,38 @@ export function buildHumanCompanyContext(db) {
     );
   }
 
+  const storeCfg = db.storeConfig || {};
+  const ops = storeCfg.operations || {};
+  const agendaActive =
+    storeCfg.enabledMenus?.agenda !== false && db.bookingConfig?.enabled !== false;
+
   lines.push(`DADOS OFICIAIS DA EMPRESA "${company}":
 - Ramo / Nicho: ${hp.businessNiche || 'Produtos & Serviços'}
 - Endereço / Área de Atendimento: ${hp.address || 'Atendimento Digital Nacional'}
 - Horário Comercial: ${hp.businessHoursText || 'Seg a Sex, 08h30 às 18h30 (Plantão Automático 24h)'}
 - Formas de Pagamento: ${hp.paymentMethods || 'PIX com aprovação imediata, Cartão até 12x e Boleto'}
-- Entrega / Garantia: ${hp.deliveryAndWarranty || 'Ativação imediata e 7 dias de garantia incondicional'}
+- Entrega / Garantia: ${hp.deliveryAndWarranty || 'Ativação imediata e 7 dias de garantia incondicional'}${
+    ops.hasDelivery && ops.deliveryRegionAndTime
+      ? `\n- Logística / Região de Entrega: ${ops.deliveryRegionAndTime}`
+      : ''
+  }${
+    Number(ops.freeShippingThreshold) > 0
+      ? `\n- Regra de Frete Grátis: Frete GRÁTIS em pedidos acima de R$ ${Number(ops.freeShippingThreshold).toFixed(2)} (use isso p/ incentivar combos!)`
+      : ''
+  }${
+    ops.allowStorePickup && ops.pickupInstructions
+      ? `\n- Retirada na Loja: Disponível (${ops.pickupInstructions})`
+      : ''
+  }${
+    ops.orderVariationQuestion
+      ? `\n- Ao fechar pedido, lembre de perguntar: "${ops.orderVariationQuestion}"`
+      : ''
+  }
+- Agendamento de Horários/Consultas: ${
+    agendaActive
+      ? 'ATIVO (pode oferecer marcação de horário)'
+      : 'DESATIVADO nesta loja (foco 100% em venda direta de produtos/catálogo — NUNCA ofereça agendamento de consulta/horário)'
+  }
 - Desconto Máximo Autorizado p/ Fechamento: até ${hp.maxDiscountPercent ?? 10}% OFF à vista no PIX.`);
 
   lines.push(`DIRETRIZES DE VENDA DO CATÁLOGO:
@@ -379,7 +416,9 @@ export async function generateHumanAttendantReply({
   customerContact = '',
   ragDocs = [],
   isFirstInteraction = false,
-  channel = 'whatsapp'
+  channel = 'whatsapp',
+  awaitingBookingSlot = false,
+  onSetAwaitingSlot = null
 }) {
   const hp = db.humanProfile || {};
   const msg = userMessage.trim();
@@ -420,6 +459,21 @@ export async function generateHumanAttendantReply({
       ? `\n**Prefere pagar no Cartão de Crédito?** Acesse o link seguro:\n${chosenProd.checkoutUrl}\n`
       : '';
 
+    const ops = db.storeConfig?.operations || {};
+    const postBuyQuestions = [];
+    if (ops.orderVariationQuestion) {
+      postBuyQuestions.push(`- ${ops.orderVariationQuestion}`);
+    }
+    if (ops.askDeliveryAddressOnBuy) {
+      postBuyQuestions.push(
+        ops.allowStorePickup
+          ? `- Me envie seu **endereço completo com CEP** para entrega (ou avise se prefere **retirar na loja**)!`
+          : `- Me envie seu **endereço completo com CEP** para já separarmos o envio!`
+      );
+    }
+    const logisticsNote =
+      postBuyQuestions.length > 0 ? `\n**Para agilizar seu pedido:**\n${postBuyQuestions.join('\n')}\n` : '';
+
     return `Excelente escolha, ${customerName.replace(/^@/, '').split(' ')[0]}! Aqui é ${attendant} da **${company}** e já gerei seu pedido referente a **${
       chosenProd?.name || 'seu pedido'
     }** no valor de **R$ ${finalAmount.toFixed(2)}**:
@@ -429,7 +483,7 @@ export async function generateHumanAttendantReply({
 - **PIX Copia e Cola Oficial:**
 \`\`\`text
 ${pixData.pixCopyPaste}
-\`\`\`${checkoutBlock}
+\`\`\`${checkoutBlock}${logisticsNote}
 Assim que concluir o pagamento, me envie o comprovante por aqui que eu já confirmo e libero tudo para você imediatamente!`;
   }
 
@@ -438,7 +492,9 @@ Assim que concluir o pagamento, me envie o comprovante por aqui que eu já confi
     db,
     userMessage: msg,
     customerName,
-    customerContact
+    customerContact,
+    awaitingBookingSlot,
+    onSetAwaitingSlot
   });
   if (smartBookingReply) {
     return smartBookingReply;
@@ -577,10 +633,17 @@ Assim que concluir o pagamento, me envie o comprovante por aqui que eu já confi
     );
   }
 
-  // 10) Resposta Consultiva Humana Padrão
-  return interpolateCompanyVars(
-    hp.fallbackHumanReply ||
-      '{{saudacao}}, {{cliente}}! Aqui é {{atendente}}, da **{{empresa}}**! Como posso te ajudar agora?\n\n[1] Receber nosso **Catálogo Completo de Produtos/Serviços**\n[2] Tirar uma **dúvida rápida**\n[3] **Fechar pedido no PIX c/ desconto** ou **Agendar horário**',
-    { db, customerName }
-  );
+  // 10) Resposta Consultiva Humana Padrão (respeita se a loja usa Agenda ou não!)
+  const storeHasAgenda =
+    db.storeConfig?.enabledMenus?.agenda !== false && db.bookingConfig?.enabled !== false;
+  const defaultFallback = storeHasAgenda
+    ? '{{saudacao}}, {{cliente}}! Aqui é {{atendente}}, da **{{empresa}}**! Como posso te ajudar agora?\n\n[1] Receber nosso **Catálogo Completo de Produtos/Serviços**\n[2] Tirar uma **dúvida rápida**\n[3] **Fechar pedido no PIX c/ desconto** ou **Agendar horário**'
+    : '{{saudacao}}, {{cliente}}! Aqui é {{atendente}}, da **{{empresa}}**! Como posso te ajudar agora?\n\n[1] Ver **Catálogo Completo & Promoções**\n[2] Consultar **Entrega / Frete / Sabores & Opções**\n[3] **Fechar pedido no PIX c/ desconto imediato**';
+
+  const rawFallback = hp.fallbackHumanReply || defaultFallback;
+  const cleanFallback = !storeHasAgenda
+    ? rawFallback.replace(/\s*ou \*\*Agendar hor[aá]rio\*\*/gi, '').replace(/\*\*Agendar hor[aá]rio\*\*\s*ou\s*/gi, '')
+    : rawFallback;
+
+  return interpolateCompanyVars(cleanFallback, { db, customerName });
 }

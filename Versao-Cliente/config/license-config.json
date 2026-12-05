@@ -7,5 +7,6 @@
   "supabaseAnonKey": "",
   "vendorName": "OmniBot Sistemas & IA",
   "supportWhatsApp": "5511999999999",
-  "vendorPixKey": "seu-pix@email.com.br"
+  "vendorPixKey": "seu-pix@email.com.br",
+  "licensePublicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAfMYDdSP2nmEsV3lQ3btPX5PyQwNEgvlxs4HKfCMN0TA=\n-----END PUBLIC KEY-----\n"
 }

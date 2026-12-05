@@ -7,13 +7,14 @@ import {
   getDb,
   saveDb,
   resetDb,
+  flushAllDbsSync,
   getActiveCompanyId,
   setActiveCompanyId,
   listCompanies,
   createCompany,
   deleteCompany
 } from './db.js';
-import { COMPANY_NICHE_TEMPLATES } from './companyTemplates.js';
+import { COMPANY_NICHE_TEMPLATES, STORE_MENU_PRESETS, ALL_MENU_DEFAULT } from './companyTemplates.js';
 import { searchKnowledgeBase, extractFileContent } from './ragEngine.js';
 import { generateChatCompletion } from './aiProviders.js';
 import {
@@ -50,6 +51,16 @@ import {
   refreshLicenseVerification,
   startLicenseHeartbeat
 } from './licenseGuard.js';
+import {
+  getPublicSecuritySummary,
+  updateSecuritySettings,
+  createStudioSessionToken,
+  checkStudioLoginRateLimit,
+  validateStudioAdminPassword,
+  isStudioRequestAuthorized,
+  isExternalApiKeyValid,
+  verifyMetaSignatureIfConfigured
+} from './authGuard.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -59,7 +70,24 @@ const app = express();
 const PORT = process.env.PORT || 3001;
 
 app.use(cors());
-app.use(express.json({ limit: '50mb' }));
+app.use(
+  express.json({
+    limit: '50mb',
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    }
+  })
+);
+
+function resolveReqCompanyId(req) {
+  const candidate =
+    req.params?.companyId ||
+    req.headers['x-company-id'] ||
+    req.query?.companyId ||
+    req.body?.companyId ||
+    null;
+  return candidate || getActiveCompanyId();
+}
 
 function buildBootstrapPayload(companyId = null) {
   const cid = companyId || getActiveCompanyId();
@@ -70,14 +98,70 @@ function buildBootstrapPayload(companyId = null) {
     companies: listCompanies(),
     whatsappStates: getAllWhatsAppQrStates(),
     companyTemplates: COMPANY_NICHE_TEMPLATES,
+    storeMenuPresets: STORE_MENU_PRESETS,
     telegramStatus: getTelegramStatus(cid),
     whatsappQrState: getWhatsAppQrState(cid),
-    licenseState: getLicenseState()
+    licenseState: getLicenseState(),
+    securitySummary: getPublicSecuritySummary()
   };
 }
 
 // ============================================================================
-// 0. LICENCIAMENTO & TRAVA MENSAL AUTOMÁTICA (MODO CLIENTE)
+// 0A. AUTENTICAÇÃO E PROTEÇÃO CONTRA EXPOSIÇÃO PÚBLICA NA PORTA 3001
+// ============================================================================
+app.get('/api/auth/status', (req, res) => {
+  res.json(getPublicSecuritySummary());
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const ip =
+    String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
+    req.socket?.remoteAddress ||
+    'unknown';
+  if (!checkStudioLoginRateLimit(ip)) {
+    return res
+      .status(429)
+      .json({ error: 'Muitas tentativas de login. Aguarde 1 minuto e tente novamente.' });
+  }
+  if (!validateStudioAdminPassword(req.body?.password || '')) {
+    return res.status(401).json({ error: 'Senha de Administrador incorreta.' });
+  }
+  res.json({ ok: true, token: createStudioSessionToken() });
+});
+
+app.use('/api', (req, res, next) => {
+  const p = req.path || '';
+  const isPublicRoute =
+    p.startsWith('/auth/login') ||
+    p.startsWith('/auth/status') ||
+    (p === '/widget/config' && req.method === 'GET') ||
+    (p === '/widget/message' && req.method === 'POST') ||
+    (p.startsWith('/widget/poll/') && req.method === 'GET') ||
+    p.startsWith('/webhooks/') ||
+    p === '/v1/external/chat';
+
+  if (isPublicRoute) {
+    return next();
+  }
+
+  const authCheck = isStudioRequestAuthorized(req);
+  if (!authCheck.ok) {
+    return res.status(401).json({
+      error: authCheck.message,
+      reason: authCheck.reason,
+      authRequired: true
+    });
+  }
+  next();
+});
+
+app.put('/api/auth/security', (req, res) => {
+  const result = updateSecuritySettings(req.body || {});
+  res.json({ ok: true, ...result });
+});
+
+// ============================================================================
+// 0B. LICENCIAMENTO & TRAVA MENSAL AUTOMÁTICA (MODO CLIENTE)
 // ============================================================================
 app.get('/api/license/status', (req, res) => {
   res.json(getLicenseState());
@@ -87,7 +171,7 @@ app.post('/api/license/activate', async (req, res) => {
   const state = await refreshLicenseVerification(req.body?.licenseKey || '');
   res.json({
     ...state,
-    bootstrap: buildBootstrapPayload()
+    bootstrap: buildBootstrapPayload(resolveReqCompanyId(req))
   });
 });
 
@@ -95,16 +179,16 @@ app.post('/api/license/reverify', async (req, res) => {
   const state = await refreshLicenseVerification(null);
   res.json({
     ...state,
-    bootstrap: buildBootstrapPayload()
+    bootstrap: buildBootstrapPayload(resolveReqCompanyId(req))
   });
 });
 
-// Middleware de bloqueio de API quando a assinatura está vencida/bloqueada na versão Cliente
 app.use('/api', (req, res, next) => {
   if (
     req.path === '/bootstrap' ||
     req.path === '/inbox' ||
-    req.path.startsWith('/license')
+    req.path.startsWith('/license') ||
+    req.path.startsWith('/auth')
   ) {
     return next();
   }
@@ -122,7 +206,7 @@ app.use('/api', (req, res, next) => {
 // 1. BOOTSTRAP, MULTI-EMPRESAS & SETTINGS
 // ============================================================================
 app.get('/api/bootstrap', (req, res) => {
-  res.json(buildBootstrapPayload());
+  res.json(buildBootstrapPayload(resolveReqCompanyId(req)));
 });
 
 app.get('/api/companies', (req, res) => {
@@ -136,6 +220,11 @@ app.get('/api/companies', (req, res) => {
 
 app.post('/api/companies', (req, res) => {
   try {
+    if (getLicenseState().enforced && !getLicenseState().allowMultiCompany) {
+      return res
+        .status(403)
+        .json({ error: 'Seu plano atual não inclui o módulo Multi-Empresas.' });
+    }
     const createdDb = createCompany(req.body || {});
     res.json({
       ok: true,
@@ -166,7 +255,7 @@ app.post('/api/companies/:id/toggle', async (req, res) => {
     await toggleBotsState({ target: 'all', enabled, companyId: req.params.id });
     res.json({
       ok: true,
-      bootstrap: buildBootstrapPayload()
+      bootstrap: buildBootstrapPayload(resolveReqCompanyId(req))
     });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -188,7 +277,8 @@ app.delete('/api/companies/:id', async (req, res) => {
 });
 
 app.put('/api/settings', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.settings = {
     ...db.settings,
     ...req.body,
@@ -197,23 +287,28 @@ app.put('/api/settings', (req, res) => {
       ...(req.body.providers || {})
     }
   };
-  saveDb();
+  saveDb(cid);
   res.json(db.settings);
 });
 
 app.get('/api/ollama/models', async (req, res) => {
-  const db = getDb();
-  const baseUrl = (req.query.baseUrl || db.settings.providers.ollama.baseUrl || 'http://localhost:11434').replace(/\/$/, '');
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
+  const baseUrl = (
+    req.query.baseUrl ||
+    db.settings.providers.ollama.baseUrl ||
+    'http://localhost:11434'
+  ).replace(/\/$/, '');
   try {
     const r = await fetch(`${baseUrl}/api/tags`);
     const data = await r.json();
     const models = (data.models || []).map(m => m.name);
     if (models.length > 0) {
       db.settings.providers.ollama.models = models;
-      saveDb();
+      saveDb(cid);
     }
     res.json({ ok: true, models });
-  } catch (err) {
+  } catch {
     res.json({ ok: false, error: `Ollama offline em ${baseUrl}`, models: [] });
   }
 });
@@ -222,7 +317,8 @@ app.get('/api/ollama/models', async (req, res) => {
 // 2. CONVERSATIONS & FOLDERS (CHAT STUDIO)
 // ============================================================================
 app.post('/api/conversations', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const now = new Date().toISOString();
   const conv = {
     id: `conv-${Date.now()}`,
@@ -237,53 +333,58 @@ app.post('/api/conversations', (req, res) => {
     messages: []
   };
   db.conversations.unshift(conv);
-  saveDb();
+  saveDb(cid);
   res.json(conv);
 });
 
 app.patch('/api/conversations/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const conv = db.conversations.find(c => c.id === req.params.id);
   if (!conv) return res.status(404).json({ error: 'Conversa não encontrada' });
   Object.assign(conv, req.body, { updatedAt: new Date().toISOString() });
-  saveDb();
+  saveDb(cid);
   res.json(conv);
 });
 
 app.delete('/api/conversations/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.conversations = db.conversations.filter(c => c.id !== req.params.id);
-  saveDb();
+  saveDb(cid);
   res.json({ ok: true });
 });
 
 app.post('/api/folders', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const folder = {
     id: `fld-${Date.now()}`,
     name: req.body.name || 'Nova Pasta',
     color: req.body.color || '#6366f1'
   };
   db.folders.push(folder);
-  saveDb();
+  saveDb(cid);
   res.json(folder);
 });
 
 app.delete('/api/folders/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.folders = db.folders.filter(f => f.id !== req.params.id);
   db.conversations.forEach(c => {
     if (c.folderId === req.params.id) c.folderId = null;
   });
-  saveDb();
+  saveDb(cid);
   res.json({ ok: true });
 });
 
 // ============================================================================
-// 3. CHAT COMPLETION + STREAMING SIMULADO/REAL + RAG + ARQUIVOS
+// 3. CHAT COMPLETION + RAG + ARQUIVOS
 // ============================================================================
 app.post('/api/chat/send', async (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const {
     conversationId,
     content = '',
@@ -291,7 +392,7 @@ app.post('/api/chat/send', async (req, res) => {
     model,
     personaId,
     useKnowledgeBase = true,
-    attachments = [], // [{ name, mimeType, size, base64Data }]
+    attachments = [],
     regenerateFromMessageId = null
   } = req.body;
 
@@ -317,14 +418,12 @@ app.post('/api/chat/send', async (req, res) => {
   if (provider) conv.provider = provider;
   if (model) conv.model = model;
 
-  // Se for regeneração, remove mensagens a partir do ID indicado
   if (regenerateFromMessageId) {
     const idx = conv.messages.findIndex(m => m.id === regenerateFromMessageId);
     if (idx !== -1) {
       conv.messages = conv.messages.slice(0, idx);
     }
   } else {
-    // Extrai texto de anexos se houver
     const processedAttachments = [];
     let combinedAttachmentsText = '';
 
@@ -352,7 +451,6 @@ app.post('/api/chat/send', async (req, res) => {
     };
     conv.messages.push(userMsg);
 
-    // Atualiza título automaticamente na primeira mensagem
     if (conv.messages.filter(m => m.role === 'user').length === 1 && content.trim()) {
       conv.title = content.trim().slice(0, 44) + (content.trim().length > 44 ? '…' : '');
     }
@@ -362,8 +460,7 @@ app.post('/api/chat/send', async (req, res) => {
   const queryText = lastUser?.content || content;
   const attachmentsText = lastUser?.attachmentsFullText || '';
 
-  // Verifica primeiro se o usuário acionou um comando direto de controle dos Bots no chat!
-  const directBotCmdReply = await tryHandleChatBotCommand(queryText);
+  const directBotCmdReply = await tryHandleChatBotCommand(queryText, cid);
   if (directBotCmdReply) {
     const cmdMsg = {
       id: `msg-${Date.now()}-a`,
@@ -377,13 +474,13 @@ app.post('/api/chat/send', async (req, res) => {
     };
     conv.messages.push(cmdMsg);
     conv.updatedAt = cmdMsg.createdAt;
-    saveDb();
+    saveDb(cid);
     return res.json({ conversation: conv, assistantMessage: cmdMsg });
   }
 
   const persona = db.personas.find(p => p.id === conv.personaId) || db.personas[0];
   const ragDocs =
-    useKnowledgeBase && (persona?.useRag !== false)
+    useKnowledgeBase && persona?.useRag !== false
       ? searchKnowledgeBase(queryText, db.knowledge, 3)
       : [];
 
@@ -394,6 +491,7 @@ app.post('/api/chat/send', async (req, res) => {
 
   try {
     const result = await generateChatCompletion({
+      companyId: cid,
       provider: provider || conv.provider || db.settings.activeProvider,
       model: model || conv.model || db.settings.activeModel,
       settings: db.settings,
@@ -419,7 +517,6 @@ app.post('/api/chat/send', async (req, res) => {
     conv.messages.push(assistantMsg);
     conv.updatedAt = assistantMsg.createdAt;
 
-    // Métricas
     db.analytics.totalMessages = (db.analytics.totalMessages || 0) + 2;
     db.analytics.tokensEstimated = (db.analytics.tokensEstimated || 0) + assistantMsg.tokens;
     db.analytics.byChannel.studio = (db.analytics.byChannel.studio || 0) + 1;
@@ -429,7 +526,7 @@ app.post('/api/chat/send', async (req, res) => {
       db.analytics.ragHits = (db.analytics.ragHits || 0) + 1;
     }
 
-    saveDb();
+    saveDb(cid);
     res.json({ conversation: conv, assistantMessage: assistantMsg });
   } catch (err) {
     res.status(400).json({ error: err.message || 'Falha ao gerar resposta da IA' });
@@ -440,7 +537,8 @@ app.post('/api/chat/send', async (req, res) => {
 // 4. PERSONAS & PROMPTS
 // ============================================================================
 app.post('/api/personas', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const persona = {
     id: req.body.id || `prs-${Date.now()}`,
     name: req.body.name || 'Novo Agente',
@@ -454,22 +552,24 @@ app.post('/api/personas', (req, res) => {
   const existingIdx = db.personas.findIndex(p => p.id === persona.id);
   if (existingIdx >= 0) db.personas[existingIdx] = persona;
   else db.personas.push(persona);
-  saveDb();
+  saveDb(cid);
   res.json(persona);
 });
 
 app.delete('/api/personas/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   if (req.params.id === 'omnibot') {
     return res.status(400).json({ error: 'A persona principal não pode ser removida.' });
   }
   db.personas = db.personas.filter(p => p.id !== req.params.id);
-  saveDb();
+  saveDb(cid);
   res.json({ ok: true });
 });
 
 app.post('/api/prompts', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const prompt = {
     id: req.body.id || `prm-${Date.now()}`,
     command: req.body.command?.startsWith('/') ? req.body.command : `/${req.body.command || 'atalho'}`,
@@ -480,22 +580,24 @@ app.post('/api/prompts', (req, res) => {
   const idx = db.prompts.findIndex(p => p.id === prompt.id);
   if (idx >= 0) db.prompts[idx] = prompt;
   else db.prompts.unshift(prompt);
-  saveDb();
+  saveDb(cid);
   res.json(prompt);
 });
 
 app.delete('/api/prompts/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.prompts = db.prompts.filter(p => p.id !== req.params.id);
-  saveDb();
+  saveDb(cid);
   res.json({ ok: true });
 });
 
 // ============================================================================
-// 5. KNOWLEDGE BASE (RAG) & UPLOAD DE DOCUMENTOS + FLOWS
+// 5. KNOWLEDGE BASE (RAG) & FLOWS
 // ============================================================================
 app.post('/api/knowledge', async (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   let content = req.body.content || '';
 
   if (req.body.file) {
@@ -514,25 +616,28 @@ app.post('/api/knowledge', async (req, res) => {
   const idx = db.knowledge.findIndex(k => k.id === doc.id);
   if (idx >= 0) db.knowledge[idx] = doc;
   else db.knowledge.unshift(doc);
-  saveDb();
+  saveDb(cid);
   res.json(doc);
 });
 
 app.delete('/api/knowledge/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.knowledge = db.knowledge.filter(k => k.id !== req.params.id);
-  saveDb();
+  saveDb(cid);
   res.json({ ok: true });
 });
 
 app.post('/api/knowledge/search', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const results = searchKnowledgeBase(req.body.query || '', db.knowledge, 5);
   res.json(results);
 });
 
 app.post('/api/flows', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const flow = {
     id: req.body.id || `flw-${Date.now()}`,
     name: req.body.name || 'Nova Regra Comercial',
@@ -550,14 +655,15 @@ app.post('/api/flows', (req, res) => {
   const idx = db.flows.findIndex(f => f.id === flow.id);
   if (idx >= 0) db.flows[idx] = flow;
   else db.flows.unshift(flow);
-  saveDb();
+  saveDb(cid);
   res.json(flow);
 });
 
 app.delete('/api/flows/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.flows = db.flows.filter(f => f.id !== req.params.id);
-  saveDb();
+  saveDb(cid);
   res.json({ ok: true });
 });
 
@@ -565,18 +671,20 @@ app.delete('/api/flows/:id', (req, res) => {
 // 6. OMNICHANNEL LIVE INBOX, LEADS CRM & WIDGET EMBARCÁVEL
 // ============================================================================
 app.get('/api/inbox', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   res.json({
     inbox: db.inbox,
     leads: db.leads,
-    whatsappQrState: getWhatsAppQrState(),
+    whatsappQrState: getWhatsAppQrState(cid),
     whatsappStates: getAllWhatsAppQrStates(),
     licenseState: getLicenseState()
   });
 });
 
 app.post('/api/inbox/:id/reply', async (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const thread = db.inbox.find(t => t.id === req.params.id);
   if (!thread) return res.status(404).json({ error: 'Atendimento não encontrado' });
 
@@ -590,24 +698,26 @@ app.post('/api/inbox/:id/reply', async (req, res) => {
     text,
     createdAt: thread.updatedAt
   });
-  saveDb();
+  saveDb(cid);
 
-  await dispatchOperatorReplyToExternalChannel(thread, text);
+  await dispatchOperatorReplyToExternalChannel(thread, text, cid);
   res.json(thread);
 });
 
 app.patch('/api/inbox/:id/status', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const thread = db.inbox.find(t => t.id === req.params.id);
   if (!thread) return res.status(404).json({ error: 'Atendimento não encontrado' });
   if (req.body.status) thread.status = req.body.status;
   if (req.body.unread !== undefined) thread.unread = req.body.unread;
-  saveDb();
+  saveDb(cid);
   res.json(thread);
 });
 
 app.post('/api/leads', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const lead = {
     id: req.body.id || `lead-${Date.now()}`,
     name: req.body.name || 'Sem nome',
@@ -621,39 +731,51 @@ app.post('/api/leads', (req, res) => {
   const idx = db.leads.findIndex(l => l.id === lead.id);
   if (idx >= 0) db.leads[idx] = lead;
   else db.leads.unshift(lead);
-  saveDb();
+  saveDb(cid);
   res.json(lead);
 });
 
 app.delete('/api/leads/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.leads = db.leads.filter(l => l.id !== req.params.id);
-  saveDb();
+  saveDb(cid);
   res.json({ ok: true });
 });
 
-// Configurações e endpoints públicos do Widget Embarcável (suporta ?companyId=...)
 app.get('/api/widget/config', (req, res) => {
   const cid = req.query.companyId || null;
-  res.json(getDb(cid).widget);
+  const w = getDb(cid).widget || {};
+  res.json({
+    title: w.title,
+    subtitle: w.subtitle,
+    primaryColor: w.primaryColor,
+    position: w.position,
+    avatar: w.avatar,
+    welcomeMessage: w.welcomeMessage,
+    quickReplies: w.quickReplies,
+    proactiveBubble: w.proactiveBubble
+  });
 });
 
 app.put('/api/widget/config', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.widget = { ...db.widget, ...req.body };
-  saveDb();
+  saveDb(cid);
   res.json(db.widget);
 });
 
 app.post('/api/widget/message', async (req, res) => {
-  const { sessionId, customerName, customerContact, text, channel = 'widget', companyId = null } = req.body;
+  const { sessionId, customerName, customerContact, text, channel = 'widget' } = req.body;
+  const cid = resolveReqCompanyId(req);
   const result = await handleIncomingChannelMessage({
-    companyId: companyId || req.query.companyId || null,
+    companyId: cid,
     channel,
     externalSessionId: sessionId || `wid-${Date.now()}`,
     customerName: customerName || 'Visitante do Site',
     customerContact: customerContact || '',
-    text
+    text: String(text || '').slice(0, 4000)
   });
   res.json(result);
 });
@@ -661,57 +783,71 @@ app.post('/api/widget/message', async (req, res) => {
 app.get('/api/widget/poll/:sessionId', (req, res) => {
   const cid = req.query.companyId || null;
   const thread = getDb(cid).inbox.find(t => t.id === req.params.sessionId);
-  res.json({ thread: thread || null });
+  res.json({
+    thread: thread
+      ? {
+          id: thread.id,
+          status: thread.status,
+          messages: thread.messages
+        }
+      : null
+  });
 });
 
 // ============================================================================
 // 7. INTEGRAÇÕES DE CANAIS (WHATSAPP QR DIRETO, TELEGRAM, CLOUD API, DISCORD)
 // ============================================================================
 app.get('/api/whatsapp-qr/status', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   res.json({
-    state: getWhatsAppQrState(),
+    state: getWhatsAppQrState(cid),
     config: db.channels?.whatsappQr || {}
   });
 });
 
 app.post('/api/whatsapp-qr/connect', async (req, res) => {
-  const state = await startWhatsAppQrSession();
+  const cid = resolveReqCompanyId(req);
+  const state = await startWhatsAppQrSession(cid);
   res.json({ state });
 });
 
 app.post('/api/whatsapp-qr/logout', async (req, res) => {
+  const cid = resolveReqCompanyId(req);
   const clearChats = req.body?.clearChats !== false;
-  const state = await logoutWhatsAppQrSession(null, { clearChats });
+  const state = await logoutWhatsAppQrSession(cid, { clearChats });
   res.json({
     ok: true,
     state,
-    bootstrap: buildBootstrapPayload()
+    bootstrap: buildBootstrapPayload(cid)
   });
 });
 
 app.put('/api/whatsapp-qr/config', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.channels.whatsappQr = {
     ...(db.channels.whatsappQr || {}),
     ...req.body
   };
-  saveDb();
+  saveDb(cid);
   res.json({ config: db.channels.whatsappQr });
 });
 
 app.post('/api/whatsapp-qr/send-test', async (req, res) => {
   try {
+    const cid = resolveReqCompanyId(req);
     const { phone, text } = req.body;
-    const result = await sendWhatsAppQrMessage(phone, text, true);
-    res.json({ ...result, inbox: getDb().inbox });
+    const result = await sendWhatsAppQrMessage(phone, text, true, cid);
+    res.json({ ...result, inbox: getDb(cid).inbox });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
 });
 
 app.put('/api/channels', async (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.channels = {
     whatsappQr: { ...(db.channels.whatsappQr || {}), ...(req.body.whatsappQr || {}) },
     instagram: { ...(db.channels.instagram || {}), ...(req.body.instagram || {}) },
@@ -719,38 +855,80 @@ app.put('/api/channels', async (req, res) => {
     whatsapp: { ...db.channels.whatsapp, ...(req.body.whatsapp || {}) },
     discord: { ...db.channels.discord, ...(req.body.discord || {}) }
   };
-  saveDb();
-  const telegramStatus = await syncTelegramBot();
+  saveDb(cid);
+  const telegramStatus = await syncTelegramBot(cid);
   res.json({ channels: db.channels, telegramStatus });
 });
 
-// Central Unificada de Acionamento de Bots (Liga/Desliga Individual ou Geral)
 app.get('/api/bots/summary', (req, res) => {
-  res.json(buildBotsSummary());
+  const cid = resolveReqCompanyId(req);
+  res.json(buildBotsSummary(cid));
 });
 
 app.post('/api/bots/toggle', async (req, res) => {
+  const cid = resolveReqCompanyId(req);
   const { target = 'all', enabled = true } = req.body;
-  const summary = await toggleBotsState({ target, enabled });
-  res.json({ ok: true, summary, db: getDb() });
+  const summary = await toggleBotsState({ target, enabled, companyId: cid });
+  res.json({ ok: true, summary, db: getDb(cid) });
 });
 
-// Webhook Oficial Meta Instagram Graph API (Direct, Comentários e Menções no Story!)
-app.get('/api/webhooks/instagram', (req, res) => {
-  const db = getDb();
+// Auxiliar para identificar empresa do Webhook Meta quando :companyId não vier na URL
+function resolveCompanyForInstagramWebhook(req) {
+  if (req.params.companyId) return req.params.companyId;
+  const recipientId = req.body?.entry?.[0]?.id;
+  if (recipientId) {
+    const matched = listCompanies().find(
+      c => getDb(c.id).channels?.instagram?.igAccountId === String(recipientId)
+    );
+    if (matched) return matched.id;
+  }
+  return getActiveCompanyId();
+}
+
+function resolveCompanyForWhatsAppWebhook(req) {
+  if (req.params.companyId) return req.params.companyId;
+  const phoneId = req.body?.entry?.[0]?.changes?.[0]?.value?.metadata?.phone_number_id;
+  if (phoneId) {
+    const matched = listCompanies().find(
+      c => getDb(c.id).channels?.whatsapp?.phoneNumberId === String(phoneId)
+    );
+    if (matched) return matched.id;
+  }
+  return getActiveCompanyId();
+}
+
+// Webhook Oficial Meta Instagram Graph API (com ou sem :companyId)
+app.get('/api/webhooks/instagram/:companyId?', (req, res) => {
   const mode = req.query['hub.mode'];
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
-  if (mode === 'subscribe' && token === db.channels.instagram?.verifyToken) {
-    return res.status(200).send(challenge);
+
+  if (mode === 'subscribe') {
+    if (req.params.companyId) {
+      const db = getDb(req.params.companyId);
+      if (token === db.channels?.instagram?.verifyToken) {
+        return res.status(200).send(challenge);
+      }
+    } else {
+      const anyMatch = listCompanies().some(
+        c => getDb(c.id).channels?.instagram?.verifyToken === token
+      );
+      if (anyMatch) return res.status(200).send(challenge);
+    }
   }
   res.status(403).send('Verify token Instagram inválido');
 });
 
-app.post('/api/webhooks/instagram', async (req, res) => {
+app.post('/api/webhooks/instagram/:companyId?', async (req, res) => {
   try {
-    const db = getDb();
+    const cid = resolveCompanyForInstagramWebhook(req);
+    const db = getDb(cid);
     const igCfg = db.channels.instagram || {};
+
+    if (!verifyMetaSignatureIfConfigured(req, igCfg.appSecret)) {
+      return res.status(401).json({ error: 'Assinatura X-Hub-Signature-256 inválida.' });
+    }
+
     const entry = req.body?.entry?.[0];
 
     // 1. Mensagem no Direct ou Menção nos Stories
@@ -765,6 +943,7 @@ app.post('/api/webhooks/instagram', async (req, res) => {
 
       if (senderId && incomingText) {
         const result = await handleIncomingChannelMessage({
+          companyId: cid,
           channel: 'instagram',
           externalSessionId: `ig-${senderId}`,
           customerName: `Instagram @${senderId.slice(-5)}`,
@@ -790,7 +969,7 @@ app.post('/api/webhooks/instagram', async (req, res) => {
       }
     }
 
-    // 2. Comentários em Posts / Reels do Instagram (Gatilho estilo ManyChat!)
+    // 2. Comentários em Posts / Reels do Instagram
     const change = entry?.changes?.[0];
     if (change?.field === 'comments' && change?.value?.text) {
       const commentId = change.value.id;
@@ -799,6 +978,7 @@ app.post('/api/webhooks/instagram', async (req, res) => {
       const commentText = change.value.text;
 
       const result = await handleIncomingChannelMessage({
+        companyId: cid,
         channel: 'instagram',
         externalSessionId: `ig-${fromId}`,
         customerName: `@${fromUser}`,
@@ -808,7 +988,6 @@ app.post('/api/webhooks/instagram', async (req, res) => {
       });
 
       if (result.repliedByBot && igCfg.accessToken) {
-        // Responde o comentário publicamente se configurado
         if (result.publicCommentReply && commentId) {
           await fetch(`https://graph.facebook.com/v20.0/${commentId}/replies`, {
             method: 'POST',
@@ -819,7 +998,6 @@ app.post('/api/webhooks/instagram', async (req, res) => {
             body: JSON.stringify({ message: result.publicCommentReply })
           }).catch(() => {});
         }
-        // Envia o Direct privado (Private Reply ao comentário)
         if (result.replyText && commentId) {
           const endpointId = igCfg.igAccountId?.trim() || 'me';
           await fetch(`https://graph.facebook.com/v20.0/${endpointId}/messages`, {
@@ -843,47 +1021,65 @@ app.post('/api/webhooks/instagram', async (req, res) => {
   }
 });
 
-// Webhook Oficial Meta WhatsApp Cloud API (Verificação GET + Mensagens POST)
-app.get('/api/webhooks/whatsapp', (req, res) => {
-  const db = getDb();
+// Webhook Oficial Meta WhatsApp Cloud API (com ou sem :companyId)
+app.get('/api/webhooks/whatsapp/:companyId?', (req, res) => {
   const mode = req.query['hub.mode'];
   const token = req.query['hub.verify_token'];
   const challenge = req.query['hub.challenge'];
-  if (mode === 'subscribe' && token === db.channels.whatsapp.verifyToken) {
-    return res.status(200).send(challenge);
+
+  if (mode === 'subscribe') {
+    if (req.params.companyId) {
+      const db = getDb(req.params.companyId);
+      if (token === db.channels?.whatsapp?.verifyToken) {
+        return res.status(200).send(challenge);
+      }
+    } else {
+      const anyMatch = listCompanies().some(
+        c => getDb(c.id).channels?.whatsapp?.verifyToken === token
+      );
+      if (anyMatch) return res.status(200).send(challenge);
+    }
   }
   res.status(403).send('Verify token inválido');
 });
 
-app.post('/api/webhooks/whatsapp', async (req, res) => {
+app.post('/api/webhooks/whatsapp/:companyId?', async (req, res) => {
   try {
-    const db = getDb();
+    const cid = resolveCompanyForWhatsAppWebhook(req);
+    const db = getDb(cid);
+    const waCfg = db.channels.whatsapp || {};
+
+    if (!verifyMetaSignatureIfConfigured(req, waCfg.appSecret)) {
+      return res.status(401).json({ error: 'Assinatura X-Hub-Signature-256 inválida.' });
+    }
+
     const entry = req.body?.entry?.[0]?.changes?.[0]?.value;
     const msg = entry?.messages?.[0];
     if (msg && msg.text?.body) {
       const from = msg.from;
       const contactName = entry?.contacts?.[0]?.profile?.name || `WhatsApp ${from}`;
       const result = await handleIncomingChannelMessage({
+        companyId: cid,
         channel: 'whatsapp',
         externalSessionId: `wa-${from}`,
         customerName: contactName,
         customerContact: from,
         text: msg.text.body,
-        personaIdOverride: db.channels.whatsapp.personaId
+        personaIdOverride: waCfg.personaId
       });
       if (
         result.repliedByBot &&
         result.replyText &&
-        db.channels.whatsapp.accessToken &&
-        db.channels.whatsapp.phoneNumberId
+        waCfg.accessToken &&
+        waCfg.phoneNumberId
       ) {
         await fetch(
-          `https://graph.facebook.com/v20.0/${db.channels.whatsapp.phoneNumberId}/messages`,
+          `https://graph.facebook.com/v20.0/${waCfg.phoneNumberId}/messages`,
           {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              Authorization: `Bearer ${db.channels.whatsapp.accessToken}`
+              Authorization: `Bearer ${waCfg.accessToken}`
             },
             body: JSON.stringify({
               messaging_product: 'whatsapp',
@@ -901,24 +1097,34 @@ app.post('/api/webhooks/whatsapp', async (req, res) => {
   }
 });
 
-// API Pública REST para desenvolvedores conectarem qualquer sistema externo
+// API Pública REST para sistemas externos (protegida por X-API-Key quando configurada)
 app.post('/api/v1/external/chat', async (req, res) => {
+  if (!isExternalApiKeyValid(req)) {
+    return res.status(401).json({
+      error: 'Chave de API externa inválida ou ausente (envie no header X-API-Key).'
+    });
+  }
+  if (!isSystemLicensed()) {
+    return res.status(402).json({ error: 'Assinatura do sistema vencida ou bloqueada.' });
+  }
+
   const {
-    companyId = null,
     sessionId = 'api-default',
     channel = 'api',
     userName = 'API User',
     message = ''
-  } = req.body;
+  } = req.body || {};
+  const cid = resolveReqCompanyId(req);
   const result = await handleIncomingChannelMessage({
-    companyId: companyId || req.query.companyId || null,
+    companyId: cid,
     channel,
     externalSessionId: `ext-${sessionId}`,
     customerName: userName,
-    text: message
+    text: String(message || '').slice(0, 4000)
   });
   res.json({
     ok: true,
+    companyId: cid,
     reply: result.replyText,
     productImageUrl: result.productImageUrl || '',
     status: result.status,
@@ -926,14 +1132,16 @@ app.post('/api/v1/external/chat', async (req, res) => {
   });
 });
 
-// Backup e Restauração do Banco
+// Backup e Restauração do Banco da Empresa Ativa
 app.post('/api/admin/import', (req, res) => {
-  const updated = resetDb(req.body);
+  const cid = resolveReqCompanyId(req);
+  const updated = resetDb(req.body, cid);
   res.json({ ok: true, db: updated });
 });
 
 app.post('/api/admin/reset', (req, res) => {
-  const fresh = resetDb(null);
+  const cid = resolveReqCompanyId(req);
+  const fresh = resetDb(null, cid);
   res.json({ ok: true, db: fresh });
 });
 
@@ -941,17 +1149,19 @@ app.post('/api/admin/reset', (req, res) => {
 // 7B. CATÁLOGO POR CATEGORIAS, GERADOR PIX OFICIAL, CAMPANHAS & MEMÓRIA DA IA
 // ============================================================================
 app.put('/api/catalog/categories', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const list = Array.isArray(req.body.categories)
     ? req.body.categories.map(c => String(c || '').trim()).filter(Boolean)
     : [];
   db.categories = Array.from(new Set(list));
-  saveDb();
+  saveDb(cid);
   res.json({ categories: db.categories });
 });
 
 app.post('/api/catalog', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const categoryClean = String(req.body.category || 'Geral').trim() || 'Geral';
   const item = {
     id: req.body.id || `prd-${Date.now()}`,
@@ -973,26 +1183,29 @@ app.post('/api/catalog', (req, res) => {
   const idx = db.catalog.findIndex(p => p.id === item.id);
   if (idx >= 0) db.catalog[idx] = item;
   else db.catalog.unshift(item);
-  saveDb();
+  saveDb(cid);
   res.json(item);
 });
 
 app.delete('/api/catalog/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.catalog = db.catalog.filter(p => p.id !== req.params.id);
-  saveDb();
+  saveDb(cid);
   res.json({ ok: true });
 });
 
 app.put('/api/pix/config', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.pixConfig = { ...db.pixConfig, ...req.body };
-  saveDb();
+  saveDb(cid);
   res.json(db.pixConfig);
 });
 
 app.post('/api/pix/generate', async (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const charge = await generatePixCharge({
     pixKey: req.body.pixKey || db.pixConfig?.pixKey,
     merchantName: req.body.merchantName || db.pixConfig?.merchantName,
@@ -1004,7 +1217,8 @@ app.post('/api/pix/generate', async (req, res) => {
 });
 
 app.post('/api/campaigns', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const camp = {
     id: req.body.id || `cmp-${Date.now()}`,
     name: req.body.name || 'Nova Campanha',
@@ -1027,46 +1241,51 @@ app.post('/api/campaigns', (req, res) => {
   const idx = db.campaigns.findIndex(c => c.id === camp.id);
   if (idx >= 0) db.campaigns[idx] = camp;
   else db.campaigns.unshift(camp);
-  saveDb();
+  saveDb(cid);
   res.json(camp);
 });
 
 app.post('/api/campaigns/:id/run', async (req, res) => {
-  const camp = await executeCampaignById(req.params.id);
+  const cid = resolveReqCompanyId(req);
+  const camp = await executeCampaignById(req.params.id, cid);
   res.json(camp || { error: 'Campanha não encontrada' });
 });
 
 app.delete('/api/campaigns/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.campaigns = db.campaigns.filter(c => c.id !== req.params.id);
-  saveDb();
+  saveDb(cid);
   res.json({ ok: true });
 });
 
 app.post('/api/memories', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const mem = {
     id: `mem-${Date.now()}`,
     fact: req.body.fact || '',
     createdAt: new Date().toISOString()
   };
   db.memories.unshift(mem);
-  saveDb();
+  saveDb(cid);
   res.json(mem);
 });
 
 app.delete('/api/memories/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.memories = db.memories.filter(m => m.id !== req.params.id);
-  saveDb();
+  saveDb(cid);
   res.json({ ok: true });
 });
 
 // ============================================================================
-// 7C. PERFIL DA EMPRESA, ATENDENTE HUMANO VIRTUAL, MENSAGENS ESPECÍFICAS & MANYCHAT
+// 7C. PERFIL DA EMPRESA, ATENDENTE HUMANO VIRTUAL, MENSAGENS ESPECÍFICAS
 // ============================================================================
 app.put('/api/human-profile', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   if (req.body.companyName !== undefined && req.body.companyName.trim()) {
     const cName = req.body.companyName.trim();
     db.settings.companyName = cName;
@@ -1083,12 +1302,13 @@ app.put('/api/human-profile', (req, res) => {
       ...(req.body.objectionScripts || {})
     }
   };
-  saveDb();
+  saveDb(cid);
   res.json({ humanProfile: db.humanProfile, settings: db.settings });
 });
 
 app.post('/api/specific-messages', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.specificMessages = db.specificMessages || [];
   const item = {
     id: req.body.id || `spc-${Date.now()}`,
@@ -1100,40 +1320,94 @@ app.post('/api/specific-messages', (req, res) => {
   const idx = db.specificMessages.findIndex(m => m.id === item.id);
   if (idx >= 0) db.specificMessages[idx] = item;
   else db.specificMessages.unshift(item);
-  saveDb();
+  saveDb(cid);
   res.json(item);
 });
 
 app.delete('/api/specific-messages/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.specificMessages = (db.specificMessages || []).filter(m => m.id !== req.params.id);
-  saveDb();
+  saveDb(cid);
   res.json({ ok: true });
 });
 
 // ============================================================================
-// 7D. AGENDA INTELIGENTE DE CONSULTAS, ATENDIMENTOS, HORÁRIOS LIVRES & LEMBRETES
+// 7D. AGENDA INTELIGENTE DE CONSULTAS, HORÁRIOS LIVRES & LEMBRETES + MANYCHAT
 // ============================================================================
+app.put('/api/store-config', (req, res) => {
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
+  const body = req.body || {};
+
+  // Se enviou um presetId com applyPreset=true, aplica o preset completo como base!
+  let basePreset = db.storeConfig || structuredClone(STORE_MENU_PRESETS.full_pro);
+  if (body.applyPreset && body.presetId && STORE_MENU_PRESETS[body.presetId]) {
+    basePreset = structuredClone(STORE_MENU_PRESETS[body.presetId]);
+    basePreset.presetId = body.presetId;
+  }
+
+  const nextMenus = {
+    ...ALL_MENU_DEFAULT,
+    ...(basePreset.enabledMenus || {}),
+    ...(body.enabledMenus || {}),
+    settings: true
+  };
+
+  db.storeConfig = {
+    ...basePreset,
+    ...body,
+    presetId: body.presetId || basePreset.presetId || 'custom',
+    menuLabels: {
+      ...(basePreset.menuLabels || {}),
+      ...(body.menuLabels || {})
+    },
+    enabledMenus: nextMenus,
+    operations: {
+      ...(basePreset.operations || {}),
+      ...(body.operations || {})
+    }
+  };
+  delete db.storeConfig.applyPreset;
+
+  // Sincroniza automaticamente o motor de agendamento com o menu de Agenda desta loja!
+  db.bookingConfig = {
+    ...DEFAULT_BOOKING_CONFIG,
+    ...(db.bookingConfig || {}),
+    enabled: Boolean(nextMenus.agenda)
+  };
+
+  saveDb(cid);
+  res.json({
+    ok: true,
+    storeConfig: db.storeConfig,
+    bookingConfig: db.bookingConfig
+  });
+});
+
 app.put('/api/booking/config', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.bookingConfig = {
     ...DEFAULT_BOOKING_CONFIG,
     ...(db.bookingConfig || {}),
     ...(req.body || {})
   };
-  saveDb();
+  saveDb(cid);
   res.json({ bookingConfig: db.bookingConfig });
 });
 
 app.get('/api/appointments/slots', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const date = String(req.query.date || formatLocalDateISO());
   const professional = String(req.query.professional || '');
   res.json(getDayScheduleSlots(db, date, professional));
 });
 
 app.post('/api/appointments', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.appointments = db.appointments || [];
 
   const date = req.body.date || formatLocalDateISO();
@@ -1143,7 +1417,6 @@ app.post('/api/appointments', (req, res) => {
     db.bookingConfig?.professionals?.[0]?.name ||
     'Agenda Principal';
 
-  // Verifica conflito de horário (exceto quando editando o próprio agendamento)
   const conflict = db.appointments.find(
     a =>
       a.id !== req.body.id &&
@@ -1181,12 +1454,13 @@ app.post('/api/appointments', (req, res) => {
   if (idx >= 0) db.appointments[idx] = item;
   else db.appointments.unshift(item);
 
-  saveDb();
+  saveDb(cid);
   res.json(item);
 });
 
 app.patch('/api/appointments/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const apt = (db.appointments || []).find(a => a.id === req.params.id);
   if (!apt) return res.status(404).json({ error: 'Agendamento não encontrado.' });
 
@@ -1194,12 +1468,13 @@ app.patch('/api/appointments/:id', (req, res) => {
   if (apt.date && apt.time) {
     apt.slot = `${formatDatePtBr(apt.date)} às ${apt.time}`;
   }
-  saveDb();
+  saveDb(cid);
   res.json(apt);
 });
 
 app.post('/api/appointments/:id/remind', async (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   const apt = (db.appointments || []).find(a => a.id === req.params.id);
   if (!apt) return res.status(404).json({ error: 'Agendamento não encontrado.' });
 
@@ -1215,9 +1490,9 @@ app.post('/api/appointments/:id/remind', async (req, res) => {
   const msg = `Olá, *${apt.customerName}*! Aqui é ${attendant}, da *${company}*. Passando para confirmar seu agendamento de *${apt.serviceName || 'atendimento'}* marcado para *${apt.slot}* (${apt.professional || 'Equipe'}). Podemos confirmar sua presença?`;
 
   try {
-    await sendWhatsAppQrMessage(phone, msg, true);
+    await sendWhatsAppQrMessage(phone, msg, true, cid);
     apt.remindedAt = new Date().toISOString();
-    saveDb();
+    saveDb(cid);
     res.json({ ok: true, message: 'Lembrete enviado no WhatsApp com sucesso!' });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -1225,14 +1500,16 @@ app.post('/api/appointments/:id/remind', async (req, res) => {
 });
 
 app.delete('/api/appointments/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.appointments = (db.appointments || []).filter(a => a.id !== req.params.id);
-  saveDb();
+  saveDb(cid);
   res.json({ ok: true });
 });
 
 app.post('/api/manychat-flows', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.manychatFlows = db.manychatFlows || [];
   const flow = {
     id: req.body.id || `mc-${Date.now()}`,
@@ -1253,14 +1530,15 @@ app.post('/api/manychat-flows', (req, res) => {
   const idx = db.manychatFlows.findIndex(f => f.id === flow.id);
   if (idx >= 0) db.manychatFlows[idx] = flow;
   else db.manychatFlows.unshift(flow);
-  saveDb();
+  saveDb(cid);
   res.json(flow);
 });
 
 app.delete('/api/manychat-flows/:id', (req, res) => {
-  const db = getDb();
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
   db.manychatFlows = (db.manychatFlows || []).filter(f => f.id !== req.params.id);
-  saveDb();
+  saveDb(cid);
   res.json({ ok: true });
 });
 
@@ -1280,6 +1558,15 @@ if (fs.existsSync(distDir)) {
     res.sendFile(path.join(distDir, 'index.html'));
   });
 }
+
+process.on('SIGINT', () => {
+  flushAllDbsSync();
+  process.exit(0);
+});
+process.on('SIGTERM', () => {
+  flushAllDbsSync();
+  process.exit(0);
+});
 
 app.listen(PORT, async () => {
   console.log(`\n OmniBot Studio rodando em http://localhost:${PORT}`);

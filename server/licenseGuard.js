@@ -12,18 +12,20 @@ const CONFIG_PATH = path.join(ROOT_DIR, 'config', 'license-config.json');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const TOKEN_PATH = path.join(DATA_DIR, '.license-state.dat');
 
-const INTERNAL_SIGN_KEY = 'omnibot-hw-seal-v1-9f8e7d6c5b4a';
+// Constantes injetadas pelo esbuild ao gerar a pasta Versao-Cliente (imutáveis pelo usuário final)
+const IS_CLIENT_BUILD = Boolean(globalThis.__OMNIBOT_CLIENT_BUILD__);
+const EMBEDDED_PUBLIC_KEY = String(globalThis.__OMNIBOT_LICENSE_PUBKEY__ || '').trim();
 
 let cachedState = {
-  enforced: false,
-  valid: true,
-  status: 'unlocked_master', // 'unlocked_master' | 'unactivated' | 'active' | 'expired' | 'blocked' | 'hwid_mismatch' | 'invalid_key'
+  enforced: IS_CLIENT_BUILD,
+  valid: !IS_CLIENT_BUILD,
+  status: IS_CLIENT_BUILD ? 'unactivated' : 'unlocked_master',
   licenseKey: '',
   companyName: '',
   planName: '',
   monthlyPrice: 0,
   expiresAt: null,
-  daysLeft: 999,
+  daysLeft: IS_CLIENT_BUILD ? 0 : 999,
   blockReason: '',
   vendorName: 'Suporte Comercial',
   vendorPixKey: '',
@@ -31,7 +33,7 @@ let cachedState = {
   pixCopyPaste: '',
   pixQrDataUrl: '',
   hwid: '',
-  allowMultiCompany: true,
+  allowMultiCompany: !IS_CLIENT_BUILD,
   lastCheckedAt: null
 };
 
@@ -50,44 +52,104 @@ export function getMachineHwid() {
 }
 
 function loadLicenseConfig() {
-  if (!fs.existsSync(CONFIG_PATH)) {
+  let parsed = {};
+  if (fs.existsSync(CONFIG_PATH)) {
+    try {
+      parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf-8')) || {};
+    } catch {
+      parsed = { enforceLicense: true };
+    }
+  } else if (IS_CLIENT_BUILD) {
+    parsed = { enforceLicense: true };
+  } else {
     return { enforceLicense: false };
   }
+
+  // Em builds de cliente (__OMNIBOT_CLIENT_BUILD__), NUNCA permite desligar enforceLicense via JSON!
+  if (IS_CLIENT_BUILD) {
+    parsed.enforceLicense = true;
+  }
+  return parsed;
+}
+
+function getEffectivePublicKey(cfg = {}) {
+  return EMBEDDED_PUBLIC_KEY || String(cfg.licensePublicKey || '').trim();
+}
+
+function verifyEd25519Receipt(signedReceipt, publicKeyPem, expectedKey, expectedHwid) {
+  if (!signedReceipt?.payload || !signedReceipt?.signature || !publicKeyPem) {
+    return false;
+  }
   try {
-    return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf-8'));
+    const payloadJson = JSON.stringify(signedReceipt.payload);
+    const sigBuf = Buffer.from(String(signedReceipt.signature), 'base64');
+    const ok = crypto.verify(null, Buffer.from(payloadJson, 'utf-8'), publicKeyPem, sigBuf);
+    if (!ok) return false;
+
+    const p = signedReceipt.payload;
+    if (String(p.licenseKey || '').toUpperCase() !== String(expectedKey || '').toUpperCase()) {
+      return false;
+    }
+    if (expectedHwid && p.hwid && p.hwid !== expectedHwid) {
+      return false;
+    }
+    return true;
   } catch {
-    return { enforceLicense: true };
+    return false;
   }
 }
 
-function signPayload(obj) {
-  const json = JSON.stringify(obj);
-  const sig = crypto
-    .createHmac('sha256', INTERNAL_SIGN_KEY + getMachineHwid())
-    .update(json)
+/**
+ * Sela estado local combinando recibo Ed25519 (quando disponível) + vínculo de máquina (HWID)
+ */
+function computeLocalHardwareSeal(dataObj) {
+  const machineKey = crypto
+    .createHash('sha256')
+    .update(`omnibot-local-seal|${getMachineHwid()}|${os.userInfo?.()?.username || ''}`)
+    .digest();
+  return crypto
+    .createHmac('sha256', machineKey)
+    .update(JSON.stringify(dataObj))
     .digest('hex');
-  return Buffer.from(JSON.stringify({ data: obj, sig }), 'utf-8').toString('base64');
-}
-
-function readSignedToken() {
-  if (!fs.existsSync(TOKEN_PATH)) return null;
-  try {
-    const raw = Buffer.from(fs.readFileSync(TOKEN_PATH, 'utf-8'), 'base64').toString('utf-8');
-    const parsed = JSON.parse(raw);
-    const expectedSig = crypto
-      .createHmac('sha256', INTERNAL_SIGN_KEY + getMachineHwid())
-      .update(JSON.stringify(parsed.data))
-      .digest('hex');
-    if (expectedSig !== parsed.sig) return null;
-    return parsed.data;
-  } catch {
-    return null;
-  }
 }
 
 function writeSignedToken(dataObj) {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(TOKEN_PATH, signPayload(dataObj), 'utf-8');
+  const seal = computeLocalHardwareSeal(dataObj);
+  const encoded = Buffer.from(JSON.stringify({ data: dataObj, seal }), 'utf-8').toString('base64');
+  fs.writeFileSync(TOKEN_PATH, encoded, 'utf-8');
+}
+
+function readSignedToken(cfg = {}) {
+  if (!fs.existsSync(TOKEN_PATH)) return null;
+  try {
+    const raw = Buffer.from(fs.readFileSync(TOKEN_PATH, 'utf-8'), 'base64').toString('utf-8');
+    const parsed = JSON.parse(raw);
+    if (!parsed?.data || !parsed?.seal) return null;
+
+    const expectedSeal = computeLocalHardwareSeal(parsed.data);
+    const bufA = Buffer.from(String(parsed.seal), 'utf-8');
+    const bufB = Buffer.from(expectedSeal, 'utf-8');
+    if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) {
+      return null;
+    }
+
+    // Se houver chave pública Ed25519 configurada e o modo for servidor direto, exige recibo criptográfico autêntico!
+    const pubKey = getEffectivePublicKey(cfg);
+    if (pubKey && cfg.connectionMode !== 'supabase') {
+      const okReceipt = verifyEd25519Receipt(
+        parsed.data.signedReceipt,
+        pubKey,
+        parsed.data.licenseKey,
+        getMachineHwid()
+      );
+      if (!okReceipt) return null;
+    }
+
+    return parsed.data;
+  } catch {
+    return null;
+  }
 }
 
 async function attachQrIfPresent(pixCopyPaste) {
@@ -104,23 +166,54 @@ async function attachQrIfPresent(pixCopyPaste) {
 }
 
 /**
- * Valida chave diretamente no Supabase REST (modo nuvem 24h grátis)
+ * Valida chave no Supabase (prioriza função RPC SECURITY DEFINER e mantém fallback REST)
  */
 async function verifyAgainstSupabase(cfg, licenseKey, hwid) {
   const baseUrl = String(cfg.supabaseUrl || '').replace(/\/$/, '');
   const apiKey = String(cfg.supabaseAnonKey || '').trim();
-  const res = await fetch(
-    `${baseUrl}/rest/v1/omnibot_licenses?license_key=eq.${encodeURIComponent(licenseKey)}&select=*`,
-    {
-      headers: {
-        apikey: apiKey,
-        Authorization: `Bearer ${apiKey}`
-      }
+  const headers = {
+    'Content-Type': 'application/json',
+    apikey: apiKey,
+    Authorization: `Bearer ${apiKey}`
+  };
+
+  let lic = null;
+
+  // 1) Tenta primeiro via RPC segura (verify_omnibot_license)
+  const rpcRes = await fetch(`${baseUrl}/rest/v1/rpc/verify_omnibot_license`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ p_key: licenseKey, p_hwid: hwid })
+  });
+
+  if (rpcRes.ok) {
+    const rpcRows = await rpcRes.json();
+    lic = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+  } else if (rpcRes.status === 404) {
+    // 2) Fallback compatível caso o SQL antigo da tabela esteja em uso
+    const res = await fetch(
+      `${baseUrl}/rest/v1/omnibot_licenses?license_key=eq.${encodeURIComponent(licenseKey)}&select=*`,
+      { headers }
+    );
+    if (!res.ok) throw new Error(`Falha ao consultar servidor Supabase (${res.status})`);
+    const rows = await res.json();
+    lic = rows?.[0];
+
+    if (lic && !lic.hwid) {
+      await fetch(
+        `${baseUrl}/rest/v1/omnibot_licenses?license_key=eq.${encodeURIComponent(licenseKey)}`,
+        {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ hwid })
+        }
+      ).catch(() => {});
+      lic.hwid = hwid;
     }
-  );
-  if (!res.ok) throw new Error(`Falha ao consultar servidor Supabase (${res.status})`);
-  const rows = await res.json();
-  const lic = rows?.[0];
+  } else {
+    throw new Error(`Falha ao validar no Supabase (${rpcRes.status})`);
+  }
+
   if (!lic) {
     return {
       valid: false,
@@ -129,21 +222,7 @@ async function verifyAgainstSupabase(cfg, licenseKey, hwid) {
     };
   }
 
-  // Vincula HWID no primeiro uso
-  if (!lic.hwid) {
-    await fetch(
-      `${baseUrl}/rest/v1/omnibot_licenses?license_key=eq.${encodeURIComponent(licenseKey)}`,
-      {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: apiKey,
-          Authorization: `Bearer ${apiKey}`
-        },
-        body: JSON.stringify({ hwid })
-      }
-    ).catch(() => {});
-  } else if (lic.hwid !== hwid) {
+  if (lic.hwid && lic.hwid !== hwid) {
     return {
       valid: false,
       computedStatus: 'hwid_mismatch',
@@ -178,6 +257,7 @@ async function verifyAgainstSupabase(cfg, licenseKey, hwid) {
     companyName: lic.company_name || '',
     planName: lic.plan_name || 'Plano Mensal',
     monthlyPrice: Number(lic.monthly_price || 0),
+    allowMultiCompany: Boolean(lic.allow_multi_company),
     expiresAt: lic.expires_at,
     vendorName: lic.vendor_name || cfg.vendorName,
     vendorPixKey: lic.vendor_pix_key || cfg.vendorPixKey,
@@ -189,6 +269,7 @@ async function verifyAgainstSupabase(cfg, licenseKey, hwid) {
 
 /**
  * Valida chave no servidor direto (Painel-Admin-Licencas na porta 4000 / VPS / Túnel)
+ * verificando assinatura digital assimétrica Ed25519 contra servidores falsos!
  */
 async function verifyAgainstDirectServer(cfg, licenseKey, hwid) {
   const serverUrl = String(cfg.licenseServerUrl || 'http://localhost:4000').replace(/\/$/, '');
@@ -202,6 +283,29 @@ async function verifyAgainstDirectServer(cfg, licenseKey, hwid) {
     })
   });
   const data = await res.json();
+
+  // Se a chave for válida/encontrada e tivermos a chave pública Ed25519 do vendedor, exige assinatura autêntica!
+  const pubKey = getEffectivePublicKey(cfg);
+  if (pubKey && data?.computedStatus !== 'invalid_key' && data?.computedStatus !== 'hwid_mismatch') {
+    const authentic = verifyEd25519Receipt(data.signedReceipt, pubKey, licenseKey, hwid);
+    if (!authentic) {
+      return {
+        valid: false,
+        computedStatus: 'blocked',
+        blockReason:
+          'Assinatura digital do servidor de licenças inválida ou adulterada. Contate o fornecedor oficial.'
+      };
+    }
+    // Usa os valores autenticados pelo recibo Ed25519
+    const r = data.signedReceipt.payload;
+    data.valid = Boolean(r.valid);
+    data.computedStatus = r.computedStatus;
+    data.expiresAt = r.expiresAt;
+    data.trustUnlockUntil = r.trustUnlockUntil;
+    data.allowMultiCompany = Boolean(r.allowMultiCompany);
+    data.serverTime = r.serverTime;
+  }
+
   return data;
 }
 
@@ -212,8 +316,8 @@ export async function refreshLicenseVerification(explicitKey = null) {
   const cfg = loadLicenseConfig();
   const hwid = getMachineHwid();
 
-  // Na pasta Mestre do Desenvolvedor (sem enforceLicense), nunca trava!
-  if (!cfg.enforceLicense) {
+  // Na pasta Mestre do Desenvolvedor (onde IS_CLIENT_BUILD === false e sem enforceLicense), nunca trava!
+  if (!IS_CLIENT_BUILD && !cfg.enforceLicense) {
     cachedState = {
       ...cachedState,
       enforced: false,
@@ -225,7 +329,7 @@ export async function refreshLicenseVerification(explicitKey = null) {
     return cachedState;
   }
 
-  const savedToken = readSignedToken();
+  const savedToken = readSignedToken(cfg);
   const keyToCheck = String(explicitKey || savedToken?.licenseKey || '')
     .trim()
     .toUpperCase();
@@ -248,7 +352,7 @@ export async function refreshLicenseVerification(explicitKey = null) {
       pixCopyPaste: '',
       pixQrDataUrl: '',
       hwid,
-      allowMultiCompany: Boolean(cfg.allowMultiCompany),
+      allowMultiCompany: false,
       lastCheckedAt: new Date().toISOString()
     };
     return cachedState;
@@ -284,10 +388,11 @@ export async function refreshLicenseVerification(explicitKey = null) {
       vendorPixKey: remote.vendorPixKey || cfg.vendorPixKey || '',
       supportWhatsApp: remote.supportWhatsApp || cfg.supportWhatsApp || '',
       pixCopyPaste: remote.pixCopyPaste || '',
+      signedReceipt: remote.signedReceipt || null,
       lastObservedTime: Math.max(Date.now(), Number(remote.serverTime || 0))
     };
 
-    if (remote.computedStatus !== 'invalid_key') {
+    if (remote.computedStatus !== 'invalid_key' && remote.computedStatus !== 'hwid_mismatch') {
       writeSignedToken(nextToken);
     }
 
@@ -300,8 +405,7 @@ export async function refreshLicenseVerification(explicitKey = null) {
       lastCheckedAt: new Date().toISOString()
     };
     return cachedState;
-  } catch (err) {
-    // Caso a internet oscile momentaneamente, usa token assinado local respeitando também liberação em confiança!
+  } catch {
     if (savedToken && savedToken.licenseKey === keyToCheck) {
       const now = Date.now();
       const clockRolledBack = savedToken.lastObservedTime && now + 300000 < savedToken.lastObservedTime;
@@ -367,7 +471,7 @@ export async function refreshLicenseVerification(explicitKey = null) {
       pixCopyPaste: '',
       pixQrDataUrl: '',
       hwid,
-      allowMultiCompany: Boolean(cfg.allowMultiCompany),
+      allowMultiCompany: false,
       lastCheckedAt: new Date().toISOString()
     };
     return cachedState;
@@ -379,14 +483,13 @@ export function getLicenseState() {
 }
 
 export function isSystemLicensed() {
-  if (!cachedState.enforced) return true;
+  if (!IS_CLIENT_BUILD && !cachedState.enforced) return true;
   return Boolean(cachedState.valid);
 }
 
 export function startLicenseHeartbeat() {
   refreshLicenseVerification().catch(() => {});
   if (heartbeatTimer) clearInterval(heartbeatTimer);
-  // Verifica a cada 8 segundos em background para bloquear ou destravar quase instantaneamente!
   heartbeatTimer = setInterval(() => {
     refreshLicenseVerification().catch(() => {});
   }, 8000);

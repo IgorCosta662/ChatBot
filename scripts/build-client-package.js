@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import * as esbuild from 'esbuild';
 
@@ -7,11 +8,40 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT = path.join(__dirname, '..');
 const OUT_DIR = path.join(ROOT, 'Versao-Cliente');
-const ADMIN_DB = path.join(ROOT, 'Painel-Admin-Licencas', 'data', 'licenses-db.json');
+const ADMIN_DATA_DIR = path.join(ROOT, 'Painel-Admin-Licencas', 'data');
+const ADMIN_DB = path.join(ADMIN_DATA_DIR, 'licenses-db.json');
+const SIGNING_KEYS_FILE = path.join(ADMIN_DATA_DIR, 'signing-keys.json');
 
 console.log('========================================================');
-console.log(' Empacotando pasta Versao-Cliente (Protegida e Minificada)');
+console.log(' Empacotando pasta Versao-Cliente (Protegida e Assinada Ed25519)');
 console.log('========================================================');
+
+function ensureVendorPublicKey() {
+  if (!fs.existsSync(ADMIN_DATA_DIR)) {
+    fs.mkdirSync(ADMIN_DATA_DIR, { recursive: true });
+  }
+  if (fs.existsSync(SIGNING_KEYS_FILE)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(SIGNING_KEYS_FILE, 'utf-8'));
+      if (parsed.publicKeyPem && parsed.privateKeyPem) {
+        return parsed.publicKeyPem;
+      }
+    } catch {}
+  }
+
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const bundle = {
+    privateKeyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    publicKeyPem: publicKey.export({ type: 'spki', format: 'pem' }),
+    sessionSecret: crypto.randomBytes(32).toString('hex'),
+    generatedBootstrapPassword: `OMNI-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+    createdAt: new Date().toISOString()
+  };
+  fs.writeFileSync(SIGNING_KEYS_FILE, JSON.stringify(bundle, null, 2), 'utf-8');
+  return bundle.publicKeyPem;
+}
+
+const publicKeyPem = ensureVendorPublicKey();
 
 // 1. Garante estrutura limpa em Versao-Cliente (preservando config se já existir)
 const existingConfigPath = path.join(OUT_DIR, 'config', 'license-config.json');
@@ -26,7 +56,7 @@ fs.mkdirSync(path.join(OUT_DIR, 'server', 'public'), { recursive: true });
 fs.mkdirSync(path.join(OUT_DIR, 'desktop'), { recursive: true });
 fs.mkdirSync(path.join(OUT_DIR, 'config'), { recursive: true });
 
-// 2. Empacota e minifica todo o backend em um único arquivo protegido (sem expor código-fonte)
+// 2. Empacota e minifica todo o backend com trava imutável (__OMNIBOT_CLIENT_BUILD__) + Chave Pública Ed25519 embutida
 await esbuild.build({
   entryPoints: [path.join(ROOT, 'server', 'index.js')],
   outfile: path.join(OUT_DIR, 'server', 'index.js'),
@@ -36,9 +66,13 @@ await esbuild.build({
   format: 'esm',
   packages: 'external',
   minify: true,
-  legalComments: 'none'
+  legalComments: 'none',
+  define: {
+    'globalThis.__OMNIBOT_CLIENT_BUILD__': 'true',
+    'globalThis.__OMNIBOT_LICENSE_PUBKEY__': JSON.stringify(publicKeyPem)
+  }
 });
-console.log('✓ Servidor backend empacotado e minificado com sucesso!');
+console.log('✓ Servidor backend empacotado, assinado (Ed25519) e minificado com sucesso!');
 
 // 3. Copia frontend compilado (/dist) e arquivos públicos do widget
 const distSrc = path.join(ROOT, 'dist');
@@ -103,16 +137,22 @@ if (fs.existsSync(ADMIN_DB)) {
   } catch {}
 }
 
-const finalLicenseCfg = existingConfig || {
+const finalLicenseCfg = {
+  ...(existingConfig || {}),
   enforceLicense: true,
-  allowMultiCompany: false,
-  connectionMode: vendorCfg.connectionMode || 'direct',
-  licenseServerUrl: (vendorCfg.serverPublicUrl || 'http://localhost:4000').replace(/\/$/, ''),
-  supabaseUrl: vendorCfg.supabaseUrl || '',
-  supabaseAnonKey: vendorCfg.supabaseAnonKey || '',
-  vendorName: vendorCfg.vendorName || 'Suporte Comercial',
-  supportWhatsApp: vendorCfg.supportWhatsApp || '',
-  vendorPixKey: vendorCfg.pixKey || ''
+  allowMultiCompany: Boolean(existingConfig?.allowMultiCompany ?? false),
+  connectionMode: vendorCfg.connectionMode || existingConfig?.connectionMode || 'direct',
+  licenseServerUrl: (
+    vendorCfg.serverPublicUrl ||
+    existingConfig?.licenseServerUrl ||
+    'http://localhost:4000'
+  ).replace(/\/$/, ''),
+  supabaseUrl: vendorCfg.supabaseUrl || existingConfig?.supabaseUrl || '',
+  supabaseAnonKey: vendorCfg.supabaseAnonKey || existingConfig?.supabaseAnonKey || '',
+  vendorName: vendorCfg.vendorName || existingConfig?.vendorName || 'Suporte Comercial',
+  supportWhatsApp: vendorCfg.supportWhatsApp || existingConfig?.supportWhatsApp || '',
+  vendorPixKey: vendorCfg.pixKey || existingConfig?.vendorPixKey || '',
+  licensePublicKey: publicKeyPem
 };
 fs.writeFileSync(existingConfigPath, JSON.stringify(finalLicenseCfg, null, 2), 'utf-8');
 

@@ -1,4 +1,5 @@
 import { generatePixCharge } from './pixGenerator.js';
+import { saveDb } from './db.js';
 
 export const DEFAULT_BOOKING_CONFIG = {
   enabled: true,
@@ -256,7 +257,9 @@ export async function tryHandleSmartBooking({
   db,
   userMessage = '',
   customerName = 'Cliente',
-  customerContact = ''
+  customerContact = '',
+  awaitingBookingSlot = false,
+  onSetAwaitingSlot = null
 }) {
   const cfg = { ...DEFAULT_BOOKING_CONFIG, ...(db.bookingConfig || {}) };
   if (cfg.enabled === false) return null;
@@ -282,6 +285,8 @@ export async function tryHandleSmartBooking({
     );
     if (existing) {
       existing.status = 'Cancelado';
+      onSetAwaitingSlot?.(false);
+      saveDb(db.companyId || null);
       return `Combinado, ${cleanFirst}! Cancelei seu agendamento de **${
         existing.serviceName || label
       }** que estava marcado para **${existing.slot}**. Quando quiser remarcar um novo horário aqui na **${company}**, é só me chamar!`;
@@ -311,11 +316,23 @@ export async function tryHandleSmartBooking({
     'quero marcar'
   ];
 
+  const nonBookingContextWords = [
+    'paguei',
+    'fiz o pix',
+    'comprovante',
+    'transferi',
+    'chegou',
+    'recebi',
+    'ontem',
+    'semana passada'
+  ];
+  const isNonBookingReport = nonBookingContextWords.some(w => lower.includes(w));
+
   const hasBookingIntent = bookingKeywords.some(k => lower.includes(k));
   const { dateISO, timeHHMM } = parseRequestedDateAndTime(userMessage);
 
-  // Também aceita quando o cliente responde diretamente "amanhã às 14h" ou "segunda às 10:00" após ver horários!
-  const directSlotReply = Boolean(dateISO && timeHHMM);
+  // Só interpreta resposta direta de data+hora (sem verbo de agendamento) quando a conversa estava aguardando escolha de horário!
+  const directSlotReply = Boolean(awaitingBookingSlot && dateISO && timeHHMM && !isNonBookingReport);
 
   if (!hasBookingIntent && !directSlotReply) {
     return null;
@@ -325,6 +342,7 @@ export async function tryHandleSmartBooking({
 
   // Caso A: Cliente pediu para agendar/ver horários, mas ainda NÃO informou o dia ou a hora!
   if (!dateISO || !timeHHMM) {
+    onSetAwaitingSlot?.(true);
     const targetDay = dateISO
       ? getDayScheduleSlots(db, dateISO, professional)
       : findNextAvailableDaySlots(db, true);
@@ -355,6 +373,7 @@ Para eu já confirmar sua reserva agora mesmo, me responda com o **dia e horári
   const daySchedule = getDayScheduleSlots(db, dateISO, professional);
 
   if (!daySchedule.isWorkDay) {
+    onSetAwaitingSlot?.(true);
     const nextFree = findNextAvailableDaySlots(db, true);
     return `Oi, ${cleanFirst}! Na data **${formatDatePtBr(
       dateISO
@@ -376,6 +395,7 @@ Mas temos horários livres já em **${formatDatePtBr(nextFree.dateISO)}**: ${nex
   );
 
   if (conflict) {
+    onSetAwaitingSlot?.(true);
     const suggestions = daySchedule.availableSlots.slice(0, 5);
     const sugText =
       suggestions.length > 0
@@ -416,6 +436,8 @@ Qual desses horários posso reservar para você?`;
   };
 
   db.appointments.unshift(newApt);
+  onSetAwaitingSlot?.(false);
+  saveDb(db.companyId || null);
 
   // Se a empresa exigir sinal PIX para reservar horário, gera o PIX na hora!
   let depositBlock = '';
