@@ -18,7 +18,8 @@ import {
   PackageCheck,
   Save,
   Eye,
-  EyeOff
+  EyeOff,
+  ClipboardList
 } from 'lucide-react';
 
 const MENU_ITEMS_META = [
@@ -39,6 +40,12 @@ const MENU_ITEMS_META = [
     label: 'Catálogo, Vendas & PIX',
     desc: 'Produtos, categorias, gerador PIX e campanhas',
     icon: ShoppingBag
+  },
+  {
+    id: 'orders',
+    label: 'Pedidos, PDV, Cupons & Vitrine Online',
+    desc: 'Comandas 80mm, frente de caixa, cupons, cashback e link /loja',
+    icon: ClipboardList
   },
   {
     id: 'agenda',
@@ -230,6 +237,7 @@ export default function StoreMenusConfigTab({ db, onSaveStoreConfig, onShowSaved
     presetId: db.storeConfig?.presetId || 'full_pro',
     menuLabels: {
       sales: db.storeConfig?.menuLabels?.sales || 'Vendas & PIX',
+      orders: db.storeConfig?.menuLabels?.orders || 'Pedidos & PDV',
       agenda: db.storeConfig?.menuLabels?.agenda || 'Agenda'
     },
     enabledMenus: {
@@ -239,6 +247,7 @@ export default function StoreMenusConfigTab({ db, onSaveStoreConfig, onShowSaved
       bots: true,
       manychat: true,
       sales: true,
+      orders: true,
       agenda: true,
       inbox: true,
       personas: true,
@@ -269,6 +278,7 @@ export default function StoreMenusConfigTab({ db, onSaveStoreConfig, onShowSaved
       ...db.storeConfig,
       menuLabels: {
         sales: db.storeConfig?.menuLabels?.sales || 'Vendas & PIX',
+        orders: db.storeConfig?.menuLabels?.orders || 'Pedidos & PDV',
         agenda: db.storeConfig?.menuLabels?.agenda || 'Agenda'
       },
       enabledMenus: {
@@ -339,7 +349,7 @@ export default function StoreMenusConfigTab({ db, onSaveStoreConfig, onShowSaved
             </p>
           </div>
           <span className="px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-bold shrink-0">
-            {activeCount} de 12 menus visíveis
+            {activeCount} de 13 menus visíveis
           </span>
         </div>
 
@@ -423,10 +433,10 @@ export default function StoreMenusConfigTab({ db, onSaveStoreConfig, onShowSaved
         </div>
 
         {/* Rótulos Customizados */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
           <div>
             <label className="text-xs font-semibold text-emerald-400">
-              Nome do Menu de Vendas na Barra Lateral
+              Nome do Menu de Catálogo / Vendas
             </label>
             <input
               value={cfg.menuLabels?.sales || ''}
@@ -436,7 +446,24 @@ export default function StoreMenusConfigTab({ db, onSaveStoreConfig, onShowSaved
                   menuLabels: { ...cfg.menuLabels, sales: e.target.value }
                 })
               }
-              placeholder="Ex: Produtos & PIX / Suplementos / Cardápio & PIX"
+              placeholder="Ex: Produtos & PIX / Cardápio"
+              className="w-full mt-1 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-700 text-xs font-bold"
+            />
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-amber-400">
+              Nome do Menu de Pedidos / PDV
+            </label>
+            <input
+              value={cfg.menuLabels?.orders || ''}
+              onChange={e =>
+                setCfg({
+                  ...cfg,
+                  menuLabels: { ...cfg.menuLabels, orders: e.target.value }
+                })
+              }
+              placeholder="Ex: Pedidos & PDV / Comandas"
               className="w-full mt-1 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-700 text-xs font-bold"
             />
           </div>
@@ -453,7 +480,7 @@ export default function StoreMenusConfigTab({ db, onSaveStoreConfig, onShowSaved
                   menuLabels: { ...cfg.menuLabels, agenda: e.target.value }
                 })
               }
-              placeholder="Ex: Agenda / Consultas / Horários / Visitas"
+              placeholder="Ex: Agenda / Consultas / Horários"
               className="w-full mt-1 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-700 text-xs font-bold"
             />
           </div>

@@ -565,6 +565,79 @@ Como posso ajudar você hoje? Digite **`/`** no campo de mensagem para abrir os 
       createdAt: nowISO()
     }
   ],
+  coupons: [
+    {
+      id: 'cpn-1',
+      code: 'VIP10',
+      type: 'percent', // 'percent' | 'fixed'
+      value: 10,
+      minOrder: 0,
+      maxUses: 500,
+      usesCount: 3,
+      active: true,
+      description: '10% de desconto especial para fechamento rápido no PIX'
+    },
+    {
+      id: 'cpn-2',
+      code: 'BEMVINDO20',
+      type: 'fixed',
+      value: 20,
+      minOrder: 120,
+      maxUses: 200,
+      usesCount: 1,
+      active: true,
+      description: 'R$ 20,00 OFF na primeira compra acima de R$ 120'
+    }
+  ],
+  orders: [
+    {
+      id: 'ord-demo-1',
+      number: '1001',
+      customerName: 'Roberto Almeida',
+      customerPhone: '5521987651122',
+      channel: 'whatsapp',
+      fulfillment: 'delivery',
+      address: 'Av. Atlântica, 500 - Copacabana, RJ',
+      notes: 'Pagamento via PIX confirmado',
+      items: [{ id: 'prd-2', name: 'Plano Pro Omnichannel (Mais Vendido)', price: 197, qty: 1 }],
+      subtotal: 197,
+      discount: 0,
+      couponCode: '',
+      total: 197,
+      status: 'paid', // 'pending_pix' | 'paid' | 'preparing' | 'shipped' | 'completed' | 'cancelled'
+      pixCopyPaste: '',
+      createdAt: nowISO(),
+      updatedAt: nowISO()
+    }
+  ],
+  loyaltyConfig: {
+    enabled: true,
+    cashbackPercent: 5,
+    vipMinSpent: 500,
+    rewardMessage: 'Parabéns! Você acumulou {{cashback}} de Cashback VIP para usar no seu próximo pedido conosco!'
+  },
+  serviceOrders: [
+    {
+      id: 'os-demo-1',
+      osNumber: '5001',
+      customerName: 'Carlos Eduardo',
+      customerPhone: '5511988887777',
+      deviceType: 'Notebook',
+      brandModel: 'Acer Nitro 5 AN515 (Core i5 / GTX 1650)',
+      serialNumber: 'SN-ACER-99281',
+      accessories: 'Carregador original 135W',
+      devicePassword: '',
+      reportedIssue: 'Aquecendo muito em jogos e demorando para iniciar o Windows.',
+      technicalReport: 'Coolers obstruídos, pasta térmica ressecada e HD mecânico lento. Recomendado upgrade SSD NVMe 500GB + higienização completa c/ pasta térmica prata.',
+      partsTotal: 260,
+      laborTotal: 150,
+      total: 410,
+      warrantyDays: 90,
+      status: 'waiting_approval', // 'received' | 'diagnosing' | 'waiting_approval' | 'approved_repair' | 'ready' | 'delivered' | 'cancelled'
+      createdAt: nowISO(),
+      updatedAt: nowISO()
+    }
+  ],
   memories: [
     {
       id: 'mem-1',
@@ -895,6 +968,13 @@ function hydrateCompanyDb(parsed = {}) {
       : Array.from(new Set((parsed.catalog ?? base.catalog).map(p => p.category || 'Geral'))),
     catalog: parsed.catalog ?? base.catalog,
     campaigns: parsed.campaigns ?? base.campaigns,
+    coupons: parsed.coupons ?? base.coupons,
+    orders: parsed.orders ?? base.orders,
+    loyaltyConfig: {
+      ...base.loyaltyConfig,
+      ...(parsed.loyaltyConfig || {})
+    },
+    serviceOrders: parsed.serviceOrders ?? base.serviceOrders,
     memories: parsed.memories ?? base.memories,
     humanProfile: {
       ...base.humanProfile,
@@ -1088,13 +1168,18 @@ export function listCompanies() {
       activeProvider: cdb.settings?.activeProvider || 'local',
       pixKey: cdb.pixConfig?.pixKey || '',
       productsCount: (cdb.catalog || []).filter(p => p.active !== false).length,
+      ordersCount: (cdb.orders || []).filter(o => o.status !== 'cancelled').length,
       leadsCount: (cdb.leads || []).length,
       inboxCount: (cdb.inbox || []).length,
       unreadCount: (cdb.inbox || []).reduce((acc, t) => acc + (t.unread || 0), 0),
       hasAgenda:
         cdb.storeConfig?.enabledMenus?.agenda !== false && cdb.bookingConfig?.enabled !== false,
+      hasOrders: cdb.storeConfig?.enabledMenus?.orders !== false,
+      hasTechOs: Boolean(cdb.storeConfig?.enabledMenus?.tech_os),
       presetId: cdb.storeConfig?.presetId || 'full_pro',
       salesLabel: cdb.storeConfig?.menuLabels?.sales || 'Catálogo & PIX',
+      ordersLabel: cdb.storeConfig?.menuLabels?.orders || 'Pedidos & PDV',
+      techOsLabel: cdb.storeConfig?.menuLabels?.tech_os || 'Assistência / OS',
       agendaLabel: cdb.storeConfig?.menuLabels?.agenda || 'Agenda',
       createdAt: entry.createdAt
     };
@@ -1209,6 +1294,11 @@ export function createCompany({
   fresh.inbox = [];
   fresh.leads = [];
   fresh.appointments = [];
+  fresh.orders = [];
+  fresh.serviceOrders = [];
+  fresh.coupons = Array.isArray(tpl.coupons)
+    ? structuredClone(tpl.coupons)
+    : structuredClone(DEFAULT_DB.coupons);
   fresh.campaigns = [];
   fresh.botLogs = [];
   fresh.conversations = [

@@ -24,16 +24,40 @@ import {
   Home,
   Calendar,
   Sliders,
-  Pill
+  Pill,
+  Shirt,
+  ShoppingCart,
+  Cake,
+  Hammer,
+  Sofa,
+  Gift,
+  Glasses,
+  Briefcase,
+  Plane,
+  Boxes,
+  ClipboardList
 } from 'lucide-react';
 
 const TEMPLATE_ICONS = {
   clinica: Stethoscope,
   barbearia_estetica: Scissors,
+  academia: Dumbbell,
+  otica: Glasses,
   petshop: Heart,
   oficina: Wrench,
   imobiliaria: Home,
+  advocacia_contabil: Briefcase,
+  turismo_hotelaria: Plane,
   suplementos: Dumbbell,
+  moda_roupas: Shirt,
+  mercado_bebidas: ShoppingCart,
+  confeitaria: Cake,
+  autopecas: Wrench,
+  construcao: Hammer,
+  celulares_tech: Smartphone,
+  moveis_decor: Sofa,
+  floricultura: Gift,
+  atacado_b2b: Boxes,
   farmacia: Pill,
   informatica: Monitor,
   loja: Store,
@@ -102,6 +126,7 @@ export default function MultiCompanyTab({
   const templateList = Object.values(templatesMap);
 
   const [creating, setCreating] = useState(false);
+  const [sectorFilter, setSectorFilter] = useState('all');
   const [newComp, setNewComp] = useState({
     templateId: 'suplementos',
     name: '',
@@ -180,11 +205,38 @@ export default function MultiCompanyTab({
               <Sparkles className="w-4 h-4 text-emerald-400" /> 1. Escolha um Template Pronto de Alta Conversão
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              O sistema já cria produtos exemplo, scripts de vendas Closer e quebra de objeções ideais para o ramo escolhido:
+              Mais de 20 tipos de comércios e empresas já pré-configurados com os menus exatos na lateral (com ou sem Agenda, PDV, Comandas e Cupons):
             </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3">
-              {templateList.map(tpl => {
+            {/* Filtro por Setor Comercial */}
+            <div className="flex flex-wrap gap-1.5 mt-3">
+              {[
+                { id: 'all', label: `Todos os Ramos (${templateList.length})` },
+                { id: 'comercio', label: 'Lojas & Varejo (Sem Agenda)' },
+                { id: 'alimentacao', label: 'Alimentação, Mercado & Delivery' },
+                { id: 'saude_beleza', label: 'Saúde, Beleza, Ótica & Academia' },
+                { id: 'servicos_auto', label: 'Oficinas, Imóveis, Jurídico & Turismo' },
+                { id: 'educacao_b2b', label: 'Atacado B2B, Cursos & Outros' }
+              ].map(sec => (
+                <button
+                  key={sec.id}
+                  type="button"
+                  onClick={() => setSectorFilter(sec.id)}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition ${
+                    sectorFilter === sec.id
+                      ? 'bg-emerald-600 border-emerald-500 text-white'
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {sec.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3 max-h-[420px] overflow-y-auto pr-1">
+              {templateList
+                .filter(tpl => sectorFilter === 'all' || tpl.group === sectorFilter)
+                .map(tpl => {
                 const Icon = TEMPLATE_ICONS[tpl.id] || Store;
                 const selected = newComp.templateId === tpl.id;
                 return (
@@ -464,6 +516,20 @@ export default function MultiCompanyTab({
                 >
                   <ShoppingBag className="w-3.5 h-3.5 text-emerald-400" /> {comp.salesLabel || 'Catálogo & PIX'}
                 </button>
+
+                {comp.hasOrders !== false && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!isCurrent) await onSelectCompany(comp.id);
+                      onNavigate?.('orders');
+                    }}
+                    className="py-2 px-3 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-700 text-xs font-semibold flex items-center gap-1"
+                    title="Abrir Pedidos, PDV, Cupons e Vitrine Online desta loja"
+                  >
+                    <ClipboardList className="w-3.5 h-3.5 text-pink-400" /> {comp.ordersLabel || 'Pedidos & PDV'}
+                  </button>
+                )}
 
                 {comp.hasAgenda !== false ? (
                   <button

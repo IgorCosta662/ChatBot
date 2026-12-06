@@ -15,7 +15,11 @@ import {
   Key,
   Wrench,
   Save,
-  X
+  X,
+  HelpCircle,
+  Clock,
+  QrCode,
+  Filter
 } from 'lucide-react';
 
 export default function ManyChatStudioView({
@@ -58,15 +62,42 @@ export default function ManyChatStudioView({
 
   const addStepToEditing = type => {
     if (!editing) return;
-    const step =
-      type === 'tag'
-        ? { id: `s-${Date.now()}`, type: 'tag', tag: 'Nova_Tag_Lead' }
-        : {
-            id: `s-${Date.now()}`,
-            type: 'message',
-            text: 'Digite o próximo passo da mensagem para {{cliente}}...',
-            buttons: []
-          };
+    let step;
+    if (type === 'tag') {
+      step = { id: `s-${Date.now()}`, type: 'tag', tag: 'Nova_Tag_Lead' };
+    } else if (type === 'capture') {
+      step = {
+        id: `s-${Date.now()}`,
+        type: 'capture',
+        varName: 'sabor_ou_email',
+        text: 'Qual seu melhor e-mail ou sabor preferido para eu separar agora?'
+      };
+    } else if (type === 'pix_offer') {
+      const firstProd = (db.catalog || [])[0];
+      step = {
+        id: `s-${Date.now()}`,
+        type: 'pix_offer',
+        productId: firstProd?.id || '',
+        offerTitle: firstProd?.name || 'Oferta VIP Relâmpago',
+        amount: firstProd ? Number(firstProd.promoPrice > 0 ? firstProd.promoPrice : firstProd.price) : 97
+      };
+    } else if (type === 'condition_tag') {
+      step = {
+        id: `s-${Date.now()}`,
+        type: 'condition_tag',
+        conditionMode: 'not_has_tag',
+        tag: 'Cliente_Ja_Comprou'
+      };
+    } else if (type === 'delay') {
+      step = { id: `s-${Date.now()}`, type: 'delay', seconds: 2 };
+    } else {
+      step = {
+        id: `s-${Date.now()}`,
+        type: 'message',
+        text: 'Perfeito, {{cliente}}! Confira os detalhes para {{sabor_ou_email}}:',
+        buttons: []
+      };
+    }
     setEditing({ ...editing, steps: [...(editing.steps || []), step] });
   };
 
@@ -239,11 +270,32 @@ export default function ManyChatStudioView({
                     <div className="p-4 rounded-xl bg-white dark:bg-slate-950 border border-slate-700 space-y-2">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-bold flex items-center gap-1.5 text-indigo-300">
-                          {st.type === 'tag' ? (
+                          {st.type === 'tag' && (
                             <>
-                              <Tag className="w-3.5 h-3.5 text-emerald-400" /> Passo {idx + 1}: Aplicar Etiqueta (Tag ManyChat)
+                              <Tag className="w-3.5 h-3.5 text-emerald-400" /> Passo {idx + 1}: Aplicar Etiqueta (Tag)
                             </>
-                          ) : (
+                          )}
+                          {st.type === 'capture' && (
+                            <>
+                              <HelpCircle className="w-3.5 h-3.5 text-amber-400" /> Passo {idx + 1}: Perguntar & Salvar Resposta em Variável
+                            </>
+                          )}
+                          {st.type === 'pix_offer' && (
+                            <>
+                              <QrCode className="w-3.5 h-3.5 text-emerald-400" /> Passo {idx + 1}: Gerar Cobrança PIX Oficial + Pedido
+                            </>
+                          )}
+                          {st.type === 'condition_tag' && (
+                            <>
+                              <Filter className="w-3.5 h-3.5 text-sky-400" /> Passo {idx + 1}: Condição Inteligente por Tag
+                            </>
+                          )}
+                          {st.type === 'delay' && (
+                            <>
+                              <Clock className="w-3.5 h-3.5 text-purple-400" /> Passo {idx + 1}: Pausa Humana (Smart Delay)
+                            </>
+                          )}
+                          {(!st.type || st.type === 'message') && (
                             <>
                               <MessageSquare className="w-3.5 h-3.5 text-pink-400" /> Passo {idx + 1}: Enviar Mensagem + Botões
                             </>
@@ -274,6 +326,122 @@ export default function ManyChatStudioView({
                           placeholder="Ex: Lead_Quente_Reels"
                           className="w-full px-3 py-1.5 rounded bg-slate-900 border border-slate-700 text-xs font-mono text-emerald-300"
                         />
+                      ) : st.type === 'capture' ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div>
+                            <label className="text-[10px] text-slate-400">Nome da Variável (use depois como {`{{variavel}}`})</label>
+                            <input
+                              value={st.varName || ''}
+                              onChange={e => {
+                                const copy = [...editing.steps];
+                                copy[idx] = { ...st, varName: e.target.value.replace(/[^a-zA-Z0-9_]/g, '') };
+                                setEditing({ ...editing, steps: copy });
+                              }}
+                              placeholder="sabor_escolhido"
+                              className="w-full mt-0.5 px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-xs font-mono text-amber-300"
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="text-[10px] text-slate-400">Pergunta enviada ao cliente (aguarda ele responder!)</label>
+                            <input
+                              value={st.text || ''}
+                              onChange={e => {
+                                const copy = [...editing.steps];
+                                copy[idx] = { ...st, text: e.target.value };
+                                setEditing({ ...editing, steps: copy });
+                              }}
+                              className="w-full mt-0.5 px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-xs"
+                            />
+                          </div>
+                        </div>
+                      ) : st.type === 'pix_offer' ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <select
+                            value={st.productId || ''}
+                            onChange={e => {
+                              const p = (db.catalog || []).find(x => x.id === e.target.value);
+                              const copy = [...editing.steps];
+                              copy[idx] = {
+                                ...st,
+                                productId: e.target.value,
+                                offerTitle: p?.name || st.offerTitle,
+                                amount: p ? Number(p.promoPrice > 0 ? p.promoPrice : p.price) : st.amount
+                              };
+                              setEditing({ ...editing, steps: copy });
+                            }}
+                            className="px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-xs"
+                          >
+                            <option value="">Valor Livre / Personalizado</option>
+                            {(db.catalog || []).map(p => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            value={st.offerTitle || ''}
+                            onChange={e => {
+                              const copy = [...editing.steps];
+                              copy[idx] = { ...st, offerTitle: e.target.value };
+                              setEditing({ ...editing, steps: copy });
+                            }}
+                            placeholder="Título da Oferta"
+                            className="px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-xs"
+                          />
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={st.amount || 0}
+                            onChange={e => {
+                              const copy = [...editing.steps];
+                              copy[idx] = { ...st, amount: Number(e.target.value) };
+                              setEditing({ ...editing, steps: copy });
+                            }}
+                            placeholder="Valor R$"
+                            className="px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-xs font-bold text-emerald-400"
+                          />
+                        </div>
+                      ) : st.type === 'condition_tag' ? (
+                        <div className="grid grid-cols-2 gap-2">
+                          <select
+                            value={st.conditionMode || 'has_tag'}
+                            onChange={e => {
+                              const copy = [...editing.steps];
+                              copy[idx] = { ...st, conditionMode: e.target.value };
+                              setEditing({ ...editing, steps: copy });
+                            }}
+                            className="px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-xs"
+                          >
+                            <option value="has_tag">Continuar só se TIVER a Tag:</option>
+                            <option value="not_has_tag">Continuar só se NÃO tiver a Tag:</option>
+                          </select>
+                          <input
+                            value={st.tag || ''}
+                            onChange={e => {
+                              const copy = [...editing.steps];
+                              copy[idx] = { ...st, tag: e.target.value };
+                              setEditing({ ...editing, steps: copy });
+                            }}
+                            placeholder="Nome_da_Tag"
+                            className="px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-xs font-mono text-sky-300"
+                          />
+                        </div>
+                      ) : st.type === 'delay' ? (
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="text-slate-400">Aguardar antes do próximo bloco (segundos):</span>
+                          <input
+                            type="number"
+                            min="1"
+                            max="10"
+                            value={st.seconds || 2}
+                            onChange={e => {
+                              const copy = [...editing.steps];
+                              copy[idx] = { ...st, seconds: Number(e.target.value) };
+                              setEditing({ ...editing, steps: copy });
+                            }}
+                            className="w-20 px-2.5 py-1 rounded bg-slate-900 border border-slate-700 text-xs font-bold text-purple-300"
+                          />
+                        </div>
                       ) : (
                         <div className="space-y-2">
                           <textarea
@@ -311,20 +479,48 @@ export default function ManyChatStudioView({
                   </div>
                 ))}
 
-                <div className="flex gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => addStepToEditing('tag')}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1"
-                  >
-                    <Tag className="w-3.5 h-3.5" /> + Adicionar Bloco de Tag
-                  </button>
+                <div className="flex flex-wrap gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => addStepToEditing('message')}
                     className="px-3 py-1.5 rounded-lg bg-pink-600/20 border border-pink-500/40 text-pink-300 text-xs font-semibold flex items-center gap-1"
                   >
-                    <MessageSquare className="w-3.5 h-3.5" /> + Adicionar Bloco de Mensagem
+                    <MessageSquare className="w-3.5 h-3.5" /> + Mensagem / Botões
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addStepToEditing('capture')}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600/20 border border-amber-500/40 text-amber-300 text-xs font-semibold flex items-center gap-1"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5" /> + Capturar Resposta (Variável)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addStepToEditing('pix_offer')}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1"
+                  >
+                    <QrCode className="w-3.5 h-3.5" /> + Oferta PIX no Funil
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addStepToEditing('tag')}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600/20 border border-indigo-500/40 text-indigo-300 text-xs font-semibold flex items-center gap-1"
+                  >
+                    <Tag className="w-3.5 h-3.5" /> + Aplicar Tag
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addStepToEditing('condition_tag')}
+                    className="px-3 py-1.5 rounded-lg bg-sky-600/20 border border-sky-500/40 text-sky-300 text-xs font-semibold flex items-center gap-1"
+                  >
+                    <Filter className="w-3.5 h-3.5" /> + Condição (If/Else Tag)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addStepToEditing('delay')}
+                    className="px-3 py-1.5 rounded-lg bg-purple-600/20 border border-purple-500/40 text-purple-300 text-xs font-semibold flex items-center gap-1"
+                  >
+                    <Clock className="w-3.5 h-3.5" /> + Smart Delay
                   </button>
                 </div>
               </div>
@@ -403,6 +599,22 @@ export default function ManyChatStudioView({
                         {s.type === 'tag' ? (
                           <span className="text-emerald-400 font-semibold flex items-center gap-1.5">
                             <Tag className="w-3.5 h-3.5" /> Aplica Tag: <code>{s.tag}</code>
+                          </span>
+                        ) : s.type === 'capture' ? (
+                          <span className="text-amber-300 font-semibold flex items-center gap-1.5">
+                            <HelpCircle className="w-3.5 h-3.5" /> Captura <code>{`{{${s.varName}}}`}</code>: {s.text}
+                          </span>
+                        ) : s.type === 'pix_offer' ? (
+                          <span className="text-emerald-300 font-semibold flex items-center gap-1.5">
+                            <QrCode className="w-3.5 h-3.5" /> Gera PIX: {s.offerTitle} (R$ {Number(s.amount || 0).toFixed(2)})
+                          </span>
+                        ) : s.type === 'condition_tag' ? (
+                          <span className="text-sky-300 font-semibold flex items-center gap-1.5">
+                            <Filter className="w-3.5 h-3.5" /> Condição: {s.conditionMode === 'not_has_tag' ? 'Sem Tag' : 'Com Tag'} <code>{s.tag}</code>
+                          </span>
+                        ) : s.type === 'delay' ? (
+                          <span className="text-purple-300 font-semibold flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5" /> Delay: {s.seconds}s
                           </span>
                         ) : (
                           <div className="text-slate-300 line-clamp-2 flex items-start gap-1.5">

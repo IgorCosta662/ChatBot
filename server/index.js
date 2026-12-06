@@ -134,6 +134,7 @@ app.use('/api', (req, res, next) => {
   const isPublicRoute =
     p.startsWith('/auth/login') ||
     p.startsWith('/auth/status') ||
+    p.startsWith('/public/store') ||
     (p === '/widget/config' && req.method === 'GET') ||
     (p === '/widget/message' && req.method === 'POST') ||
     (p.startsWith('/widget/poll/') && req.method === 'GET') ||
@@ -188,7 +189,8 @@ app.use('/api', (req, res, next) => {
     req.path === '/bootstrap' ||
     req.path === '/inbox' ||
     req.path.startsWith('/license') ||
-    req.path.startsWith('/auth')
+    req.path.startsWith('/auth') ||
+    req.path.startsWith('/public/store')
   ) {
     return next();
   }
@@ -1543,18 +1545,477 @@ app.delete('/api/manychat-flows/:id', (req, res) => {
 });
 
 // ============================================================================
-// 8. ARQUIVOS ESTÁTICOS DO WIDGET E BUILD DE PRODUÇÃO
+// 7E. PEDIDOS, PDV BALCÃO, CUPONS DE DESCONTO, FIDELIDADE & VITRINE (/loja)
+// ============================================================================
+function evaluateCouponOnDb(db, rawCode = '', subtotal = 0) {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code) return { valid: false, error: 'Informe um código de cupom.' };
+
+  const coupon = (db.coupons || []).find(
+    c => c.active !== false && String(c.code || '').toUpperCase() === code
+  );
+  if (!coupon) {
+    return { valid: false, error: 'Cupom inválido ou expirado.' };
+  }
+  if (coupon.maxUses > 0 && Number(coupon.usesCount || 0) >= Number(coupon.maxUses)) {
+    return { valid: false, error: 'Este cupom já atingiu o limite máximo de usos.' };
+  }
+  if (Number(coupon.minOrder || 0) > 0 && Number(subtotal) < Number(coupon.minOrder)) {
+    return {
+      valid: false,
+      error: `Este cupom exige pedido mínimo de R$ ${Number(coupon.minOrder).toFixed(2)}.`
+    };
+  }
+
+  let discount =
+    coupon.type === 'percent'
+      ? Number(subtotal) * (Number(coupon.value || 0) / 100)
+      : Number(coupon.value || 0);
+  discount = Math.min(Number(subtotal), Math.max(0, Number(discount.toFixed(2))));
+
+  return { valid: true, coupon, discount };
+}
+
+app.get('/api/public/store', (req, res) => {
+  const cid = req.query.companyId || getActiveCompanyId();
+  const db = getDb(cid);
+  const activeCatalog = (db.catalog || []).filter(p => p.active !== false);
+  const cats = Array.from(
+    new Set([
+      ...(db.categories || []),
+      ...activeCatalog.map(p => p.category || 'Geral')
+    ].filter(Boolean))
+  );
+
+  res.json({
+    companyId: cid,
+    companyName: db.settings?.companyName || 'Catálogo Oficial',
+    businessNiche: db.humanProfile?.businessNiche || '',
+    deliveryAndWarranty: db.humanProfile?.deliveryAndWarranty || '',
+    contactPhone: db.humanProfile?.contactPhone || '',
+    primaryColor: db.widget?.primaryColor || '#10b981',
+    freeShippingThreshold: Number(db.storeConfig?.operations?.freeShippingThreshold || 0),
+    allowStorePickup: db.storeConfig?.operations?.allowStorePickup !== false,
+    orderVariationQuestion: db.storeConfig?.operations?.orderVariationQuestion || '',
+    categories: cats,
+    catalog: activeCatalog
+  });
+});
+
+app.post('/api/public/store/validate-coupon', (req, res) => {
+  const cid = req.query.companyId || req.body?.companyId || getActiveCompanyId();
+  const db = getDb(cid);
+  const result = evaluateCouponOnDb(db, req.body?.code, Number(req.body?.subtotal || 0));
+  if (!result.valid) return res.status(400).json(result);
+  res.json(result);
+});
+
+app.post('/api/public/store/checkout', async (req, res) => {
+  if (!isSystemLicensed()) {
+    return res.status(402).json({ error: 'Loja temporariamente indisponível.' });
+  }
+  const cid = req.query.companyId || req.body?.companyId || getActiveCompanyId();
+  const db = getDb(cid);
+  const {
+    customerName = 'Cliente Loja',
+    customerPhone = '',
+    fulfillment = 'delivery',
+    address = '',
+    notes = '',
+    couponCode = '',
+    items = []
+  } = req.body || {};
+
+  if (!Array.isArray(items) || items.length === 0) {
+    return res.status(400).json({ error: 'Adicione pelo menos 1 item ao pedido.' });
+  }
+
+  // Recalcula preços a partir do catálogo oficial no servidor (evita adulteração de preço pelo navegador!)
+  const validatedItems = [];
+  let subtotal = 0;
+  for (const rawItem of items) {
+    const prod = (db.catalog || []).find(p => p.id === rawItem.id && p.active !== false);
+    if (!prod) continue;
+    const qty = Math.max(1, Math.min(99, Number(rawItem.qty || 1)));
+    const unitPrice = Number(
+      prod.promoPrice > 0 && prod.promoPrice < prod.price ? prod.promoPrice : prod.price || 0
+    );
+    validatedItems.push({
+      id: prod.id,
+      name: prod.name,
+      price: unitPrice,
+      qty
+    });
+    subtotal += unitPrice * qty;
+  }
+
+  if (!validatedItems.length) {
+    return res.status(400).json({ error: 'Itens selecionados não estão mais disponíveis.' });
+  }
+
+  let discount = 0;
+  let appliedCode = '';
+  if (couponCode) {
+    const cpnEval = evaluateCouponOnDb(db, couponCode, subtotal);
+    if (cpnEval.valid) {
+      discount = cpnEval.discount;
+      appliedCode = cpnEval.coupon.code;
+      cpnEval.coupon.usesCount = Number(cpnEval.coupon.usesCount || 0) + 1;
+    }
+  }
+
+  const total = Math.max(0, Number((subtotal - discount).toFixed(2)));
+  db.orders = db.orders || [];
+  const nextNumber = String(1001 + db.orders.length);
+
+  const pix = await generatePixCharge({
+    pixKey: db.pixConfig?.pixKey || 'financeiro@suaempresa.com.br',
+    merchantName: db.pixConfig?.merchantName || db.settings?.companyName || 'LOJA',
+    merchantCity: db.pixConfig?.merchantCity || 'SAO PAULO',
+    amount: total,
+    txid: `PED${nextNumber}`,
+    description: `Pedido #${nextNumber}`
+  });
+
+  const now = new Date().toISOString();
+  const newOrder = {
+    id: `ord-${Date.now()}`,
+    number: nextNumber,
+    customerName: String(customerName).trim().slice(0, 80),
+    customerPhone: String(customerPhone).trim().slice(0, 30),
+    channel: 'vitrine_online',
+    fulfillment: fulfillment === 'pickup' ? 'pickup' : 'delivery',
+    address: String(address || '').trim().slice(0, 220),
+    notes: String(notes || '').trim().slice(0, 220),
+    items: validatedItems,
+    subtotal,
+    discount,
+    couponCode: appliedCode,
+    total,
+    status: 'pending_pix',
+    pixCopyPaste: pix.pixCopyPaste,
+    createdAt: now,
+    updatedAt: now
+  };
+  db.orders.unshift(newOrder);
+
+  // Registra também no CRM e no Inbox para a equipe acompanhar em tempo real!
+  const cleanDigits = String(customerPhone || '').replace(/\D/g, '');
+  if (cleanDigits) {
+    const existsLead = (db.leads || []).some(l => String(l.phone || '').replace(/\D/g, '') === cleanDigits);
+    if (!existsLead) {
+      db.leads.unshift({
+        id: `lead-${Date.now()}`,
+        name: newOrder.customerName,
+        email: '',
+        phone: newOrder.customerPhone,
+        channel: 'vitrine_online',
+        interest: `Pedido #${nextNumber} (${validatedItems.map(i => `${i.qty}x ${i.name}`).join(', ')})`,
+        dealValue: total,
+        temperature: 'hot',
+        status: 'Em Negociação',
+        createdAt: now
+      });
+    }
+  }
+
+  db.inbox.unshift({
+    id: `store-ord-${nextNumber}-${Date.now()}`,
+    channel: 'widget',
+    customerName: `${newOrder.customerName} (Pedido #${nextNumber})`,
+    customerContact: newOrder.customerPhone,
+    sentiment: 'hot',
+    sentimentLabel: 'Novo Pedido na Vitrine Online',
+    status: 'bot',
+    unread: 1,
+    updatedAt: now,
+    messages: [
+      {
+        id: `im-${Date.now()}-s`,
+        sender: 'customer',
+        text: `Novo Pedido #${nextNumber} via Vitrine Online!\nItens: ${validatedItems
+          .map(i => `${i.qty}x ${i.name}`)
+          .join(', ')}\nTotal PIX: R$ ${total.toFixed(2)}\nEntrega: ${
+          newOrder.fulfillment === 'pickup' ? 'Retirada na Loja' : newOrder.address || 'A combinar'
+        }${newOrder.notes ? `\nObs: ${newOrder.notes}` : ''}`,
+        createdAt: now
+      }
+    ]
+  });
+
+  saveDb(cid);
+  res.json({ ok: true, order: newOrder, pix });
+});
+
+app.post('/api/orders', async (req, res) => {
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
+  db.orders = db.orders || [];
+
+  const body = req.body || {};
+  const items = Array.isArray(body.items) ? body.items : [];
+  const subtotal =
+    body.subtotal !== undefined
+      ? Number(body.subtotal)
+      : items.reduce((acc, i) => acc + Number(i.price || 0) * Number(i.qty || 1), 0);
+
+  let discount = Number(body.discount || 0);
+  let couponCode = String(body.couponCode || '').trim().toUpperCase();
+  if (couponCode && !body.discount) {
+    const cpn = evaluateCouponOnDb(db, couponCode, subtotal);
+    if (cpn.valid) {
+      discount = cpn.discount;
+      cpn.coupon.usesCount = Number(cpn.coupon.usesCount || 0) + 1;
+    }
+  }
+
+  const total = Math.max(0, Number((subtotal - discount).toFixed(2)));
+  const number = body.number || String(1001 + db.orders.length);
+  const pix = await generatePixCharge({
+    pixKey: db.pixConfig?.pixKey || 'financeiro@suaempresa.com.br',
+    merchantName: db.pixConfig?.merchantName || db.settings?.companyName || 'LOJA',
+    merchantCity: db.pixConfig?.merchantCity || 'SAO PAULO',
+    amount: total,
+    txid: `PED${number}`,
+    description: `Pedido #${number}`
+  });
+
+  const now = new Date().toISOString();
+  const order = {
+    id: body.id || `ord-${Date.now()}`,
+    number,
+    customerName: body.customerName || 'Cliente Balcão / PDV',
+    customerPhone: body.customerPhone || '',
+    channel: body.channel || 'pdv',
+    fulfillment: body.fulfillment || 'pickup',
+    address: body.address || '',
+    notes: body.notes || '',
+    items,
+    subtotal,
+    discount,
+    couponCode,
+    total,
+    status: body.status || 'pending_pix',
+    pixCopyPaste: pix.pixCopyPaste,
+    createdAt: now,
+    updatedAt: now
+  };
+
+  db.orders.unshift(order);
+  saveDb(cid);
+  res.json({ ok: true, order, pix });
+});
+
+app.patch('/api/orders/:id', async (req, res) => {
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
+  const ord = (db.orders || []).find(o => o.id === req.params.id);
+  if (!ord) return res.status(404).json({ error: 'Pedido não encontrado.' });
+
+  const prevStatus = ord.status;
+  const { notifyWhatsApp = false, ...patch } = req.body || {};
+  Object.assign(ord, patch, { updatedAt: new Date().toISOString() });
+  saveDb(cid);
+
+  let whatsappSent = false;
+  if (notifyWhatsApp && ord.customerPhone) {
+    const digits = String(ord.customerPhone).replace(/\D/g, '');
+    if (digits.length >= 10) {
+      const company = db.settings?.companyName || 'Nossa Loja';
+      const statusMessages = {
+        paid: `Olá, *${ord.customerName}*! Pagamento do seu *Pedido #${ord.number}* confirmado aqui na *${company}*! Já estamos preparando tudo com capricho!`,
+        preparing: `Olá, *${ord.customerName}*! Seu *Pedido #${ord.number}* já está em separação/preparo aqui na *${company}*!`,
+        shipped:
+          ord.fulfillment === 'pickup'
+            ? `Boa notícia, *${ord.customerName}*! Seu *Pedido #${ord.number}* já está PRONTO para retirada aqui no balcão da *${company}*!`
+            : `Oba, *${ord.customerName}*! Seu *Pedido #${ord.number}* da *${company}* acabou de SAIR PARA ENTREGA!`,
+        completed: `Pedido *#${ord.number}* entregue/concluído! Muito obrigado por comprar na *${company}*, *${ord.customerName}*!${
+          db.loyaltyConfig?.enabled && Number(db.loyaltyConfig?.cashbackPercent) > 0
+            ? ` Você ganhou *R$ ${(
+                (Number(ord.total || 0) * Number(db.loyaltyConfig.cashbackPercent)) /
+                100
+              ).toFixed(2)} de Cashback VIP* para sua próxima compra!`
+            : ''
+        }`,
+        cancelled: `Olá, *${ord.customerName}*. Informamos que o *Pedido #${ord.number}* na *${company}* foi cancelado. Qualquer dúvida estamos à disposição!`
+      };
+      const msgToSend = statusMessages[ord.status];
+      if (msgToSend && ord.status !== prevStatus) {
+        try {
+          const fullPhone = digits.startsWith('55') ? digits : `55${digits}`;
+          await sendWhatsAppQrMessage(fullPhone, msgToSend, true, cid);
+          whatsappSent = true;
+        } catch {}
+      }
+    }
+  }
+
+  res.json({ ok: true, order: ord, whatsappSent });
+});
+
+app.delete('/api/orders/:id', (req, res) => {
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
+  db.orders = (db.orders || []).filter(o => o.id !== req.params.id);
+  saveDb(cid);
+  res.json({ ok: true });
+});
+
+app.post('/api/coupons', (req, res) => {
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
+  db.coupons = db.coupons || [];
+  const item = {
+    id: req.body.id || `cpn-${Date.now()}`,
+    code: String(req.body.code || 'PROMO10')
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, ''),
+    type: req.body.type === 'fixed' ? 'fixed' : 'percent',
+    value: Math.max(0, Number(req.body.value ?? 10)),
+    minOrder: Math.max(0, Number(req.body.minOrder ?? 0)),
+    maxUses: Math.max(0, Number(req.body.maxUses ?? 0)),
+    usesCount: Number(req.body.usesCount ?? 0),
+    active: req.body.active !== false,
+    description: String(req.body.description || '').trim()
+  };
+  const idx = db.coupons.findIndex(c => c.id === item.id);
+  if (idx >= 0) db.coupons[idx] = item;
+  else db.coupons.unshift(item);
+  saveDb(cid);
+  res.json(item);
+});
+
+app.delete('/api/coupons/:id', (req, res) => {
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
+  db.coupons = (db.coupons || []).filter(c => c.id !== req.params.id);
+  saveDb(cid);
+  res.json({ ok: true });
+});
+
+app.put('/api/loyalty/config', (req, res) => {
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
+  db.loyaltyConfig = {
+    ...(db.loyaltyConfig || {}),
+    ...(req.body || {})
+  };
+  saveDb(cid);
+  res.json(db.loyaltyConfig);
+});
+
+// ============================================================================
+// 7F. ORDENS DE SERVIÇO TÉCNICAS (OS BANCADA / INFORMÁTICA / ASSISTÊNCIA)
+// ============================================================================
+app.post('/api/service-orders', (req, res) => {
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
+  db.serviceOrders = db.serviceOrders || [];
+
+  const body = req.body || {};
+  const partsTotal = Math.max(0, Number(body.partsTotal ?? 0));
+  const laborTotal = Math.max(0, Number(body.laborTotal ?? 0));
+  const total =
+    body.total !== undefined ? Math.max(0, Number(body.total)) : Number((partsTotal + laborTotal).toFixed(2));
+  const now = new Date().toISOString();
+
+  const item = {
+    id: body.id || `os-${Date.now()}`,
+    osNumber: body.osNumber || String(5001 + db.serviceOrders.length),
+    customerName: String(body.customerName || 'Cliente Bancada').trim(),
+    customerPhone: String(body.customerPhone || '').trim(),
+    deviceType: String(body.deviceType || 'Notebook / PC').trim(),
+    brandModel: String(body.brandModel || '').trim(),
+    serialNumber: String(body.serialNumber || '').trim(),
+    accessories: String(body.accessories || 'Sem acessórios').trim(),
+    devicePassword: String(body.devicePassword || '').trim(),
+    reportedIssue: String(body.reportedIssue || '').trim(),
+    technicalReport: String(body.technicalReport || '').trim(),
+    partsTotal,
+    laborTotal,
+    total,
+    warrantyDays: Math.max(0, Number(body.warrantyDays ?? 90)),
+    status: body.status || 'received',
+    createdAt: body.createdAt || now,
+    updatedAt: now
+  };
+
+  const idx = db.serviceOrders.findIndex(o => o.id === item.id);
+  if (idx >= 0) db.serviceOrders[idx] = item;
+  else db.serviceOrders.unshift(item);
+
+  saveDb(cid);
+  res.json({ ok: true, serviceOrder: item });
+});
+
+app.patch('/api/service-orders/:id', async (req, res) => {
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
+  const osItem = (db.serviceOrders || []).find(o => o.id === req.params.id);
+  if (!osItem) return res.status(404).json({ error: 'Ordem de Serviço não encontrada.' });
+
+  const prevStatus = osItem.status;
+  const { notifyWhatsApp = false, ...patch } = req.body || {};
+  if (patch.partsTotal !== undefined || patch.laborTotal !== undefined) {
+    const p = Number(patch.partsTotal ?? osItem.partsTotal ?? 0);
+    const l = Number(patch.laborTotal ?? osItem.laborTotal ?? 0);
+    if (patch.total === undefined) patch.total = Number((p + l).toFixed(2));
+  }
+  Object.assign(osItem, patch, { updatedAt: new Date().toISOString() });
+  saveDb(cid);
+
+  let whatsappSent = false;
+  if (notifyWhatsApp && osItem.customerPhone) {
+    const digits = String(osItem.customerPhone).replace(/\D/g, '');
+    if (digits.length >= 10) {
+      const company = db.settings?.companyName || 'Assistência Técnica';
+      const osMsgs = {
+        received: `Olá, *${osItem.customerName}*! Confirmamos a entrada do seu equipamento (*${osItem.deviceType} ${osItem.brandModel}*) na bancada da *${company}* sob a *OS #${osItem.osNumber}*. Assim que sair o diagnóstico técnico te avisamos por aqui!`,
+        diagnosing: `Olá, *${osItem.customerName}*! Seu equipamento da *OS #${osItem.osNumber}* (*${osItem.brandModel}*) já está em diagnóstico e testes na bancada da *${company}*.`,
+        waiting_approval: `Olá, *${osItem.customerName}*! Concluímos o diagnóstico da sua *OS #${osItem.osNumber}* (*${osItem.brandModel}*) na *${company}*:\n\n- *Laudo Técnico:* ${osItem.technicalReport || 'Manutenção necessária'}\n- *Valor Total (Peças + Mão de Obra):* *R$ ${Number(osItem.total || 0).toFixed(2)}* (${osItem.warrantyDays} dias de garantia)\n\nResponda *"APROVO"* aqui no WhatsApp para iniciarmos o serviço agora mesmo!`,
+        approved_repair: `Perfeito, *${osItem.customerName}*! Orçamento da *OS #${osItem.osNumber}* aprovado! Nossa equipe técnica da *${company}* já iniciou o reparo/upgrade do seu *${osItem.brandModel}*.`,
+        ready: `Boa notícia, *${osItem.customerName}*! Seu *${osItem.deviceType} ${osItem.brandModel}* (*OS #${osItem.osNumber}*) já está *PRONTO, TESTADO E HIGIENIZADO* para retirada aqui na *${company}*!\n- *Total:* R$ ${Number(osItem.total || 0).toFixed(2)}\n- *Garantia:* ${osItem.warrantyDays} dias`,
+        delivered: `Equipamento da *OS #${osItem.osNumber}* entregue! Agradecemos a confiança na *${company}*, *${osItem.customerName}*. Sua garantia técnica de *${osItem.warrantyDays} dias* já está ativa!`
+      };
+      const textToSend = osMsgs[osItem.status];
+      if (textToSend && osItem.status !== prevStatus) {
+        try {
+          const fullPhone = digits.startsWith('55') ? digits : `55${digits}`;
+          await sendWhatsAppQrMessage(fullPhone, textToSend, true, cid);
+          whatsappSent = true;
+        } catch {}
+      }
+    }
+  }
+
+  res.json({ ok: true, serviceOrder: osItem, whatsappSent });
+});
+
+app.delete('/api/service-orders/:id', (req, res) => {
+  const cid = resolveReqCompanyId(req);
+  const db = getDb(cid);
+  db.serviceOrders = (db.serviceOrders || []).filter(o => o.id !== req.params.id);
+  saveDb(cid);
+  res.json({ ok: true });
+});
+
+// ============================================================================
+// 8. ARQUIVOS ESTÁTICOS DO WIDGET, VITRINE (/loja) E BUILD DE PRODUÇÃO
 // ============================================================================
 const publicDir = path.join(__dirname, 'public');
 if (fs.existsSync(publicDir)) {
   app.use(express.static(publicDir));
+  app.get(['/loja', '/loja/:companyId'], (req, res) => {
+    res.sendFile(path.join(publicDir, 'loja.html'));
+  });
 }
 
 const distDir = path.join(ROOT_DIR, 'dist');
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir));
   app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api') || req.path.startsWith('/widget')) return next();
+    if (req.path.startsWith('/api') || req.path.startsWith('/widget') || req.path.startsWith('/loja')) return next();
     res.sendFile(path.join(distDir, 'index.html'));
   });
 }

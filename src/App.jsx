@@ -19,13 +19,15 @@ import {
   Plus,
   Calendar,
   Bell,
-  Lock
+  Lock,
+  ClipboardList
 } from 'lucide-react';
 import ChatStudioView from './components/ChatStudioView.jsx';
 import BotsControlCenterView from './components/BotsControlCenterView.jsx';
 import MultiScreenMonitorView from './components/MultiScreenMonitorView.jsx';
 import ManyChatStudioView from './components/ManyChatStudioView.jsx';
 import CatalogCampaignsView from './components/CatalogCampaignsView.jsx';
+import OrdersPosLoyaltyView from './components/OrdersPosLoyaltyView.jsx';
 import AppointmentsAgendaView from './components/AppointmentsAgendaView.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import PersonasPromptsView from './components/PersonasPromptsView.jsx';
@@ -68,7 +70,7 @@ export default function App() {
     }
     const enabled = db?.storeConfig?.enabledMenus;
     if (enabled && activeNav !== 'settings' && enabled[activeNav] === false) {
-      const order = ['whatsapp', 'inbox', 'sales', 'studio', 'bots', 'manychat', 'settings'];
+      const order = ['whatsapp', 'orders', 'sales', 'inbox', 'studio', 'bots', 'manychat', 'settings'];
       const fallback = order.find(id => id === 'settings' || enabled[id] !== false) || 'settings';
       setActiveNav(fallback);
     }
@@ -515,6 +517,12 @@ export default function App() {
       icon: ShoppingBag
     },
     {
+      id: 'orders',
+      label: customLabels.orders?.trim() || 'Pedidos & PDV',
+      icon: ClipboardList,
+      badge: (db.orders || []).filter(o => o.status === 'pending_pix').length
+    },
+    {
       id: 'agenda',
       label: customLabels.agenda?.trim() || 'Agenda',
       icon: Calendar,
@@ -801,6 +809,54 @@ export default function App() {
             onDeleteCampaign={async id => {
               await fetch(`/api/campaigns/${id}`, { method: 'DELETE' });
               fetchBootstrap();
+            }}
+          />
+        )}
+
+        {activeNav === 'orders' && (
+          <OrdersPosLoyaltyView
+            db={db}
+            onCreateOrder={async payload => {
+              const r = await fetch('/api/orders', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+              });
+              const data = await r.json();
+              await fetchBootstrap();
+              return data;
+            }}
+            onUpdateOrder={async (id, patch) => {
+              await fetch(`/api/orders/${id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(patch)
+              });
+              await fetchBootstrap();
+            }}
+            onDeleteOrder={async id => {
+              await fetch(`/api/orders/${id}`, { method: 'DELETE' });
+              await fetchBootstrap();
+            }}
+            onSaveCoupon={async cpn => {
+              await fetch('/api/coupons', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(cpn)
+              });
+              await fetchBootstrap();
+            }}
+            onDeleteCoupon={async id => {
+              await fetch(`/api/coupons/${id}`, { method: 'DELETE' });
+              await fetchBootstrap();
+            }}
+            onSaveLoyaltyConfig={async cfg => {
+              await fetch('/api/loyalty/config', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(cfg)
+              });
+              await fetchBootstrap();
             }}
           />
         )}

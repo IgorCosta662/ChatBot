@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Search, Zap, MessageSquare, Smartphone, ShoppingBag, Inbox, Settings, Calendar, X } from 'lucide-react';
+import { Search, Zap, MessageSquare, Smartphone, ShoppingBag, Inbox, Settings, Calendar, ClipboardList, X } from 'lucide-react';
 
 export default function CommandPalette({
   open,
@@ -77,6 +77,17 @@ export default function CommandPalette({
             group: 'Navegação',
             icon: ShoppingBag,
             run: () => onNavigate('sales')
+          }
+        ]
+      : []),
+    ...(isEnabled('orders')
+      ? [
+          {
+            id: 'nav-orders',
+            label: `Abrir ${db.storeConfig?.menuLabels?.orders || 'Pedidos, PDV, Cupons & Vitrine Online'}`,
+            group: 'Navegação',
+            icon: ClipboardList,
+            run: () => onNavigate('orders')
           }
         ]
       : []),

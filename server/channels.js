@@ -123,12 +123,13 @@ export async function handleIncomingChannelMessage({
     };
   }
 
-  // 0) Funis ManyChat
-  const mcResult = tryExecuteManyChatFlow({
+  // 0) Funis ManyChat 2.0 (inclui retomada de captura de variáveis, condições e oferta PIX!)
+  const mcResult = await tryExecuteManyChatFlow({
     db,
     channel,
     text,
     customerName: thread.customerName,
+    customerContact: thread.customerContact,
     thread
   });
   if (mcResult && mcResult.replyText) {

@@ -1,5 +1,6 @@
 import { generatePixCharge } from './pixGenerator.js';
 import { tryHandleSmartBooking } from './bookingEngine.js';
+import { saveDb } from './db.js';
 
 function getGreetingByHour() {
   const h = new Date().getHours();
@@ -16,14 +17,17 @@ function normalizeSimple(str = '') {
     .trim();
 }
 
-export function interpolateCompanyVars(template = '', { db, customerName = 'cliente' }) {
+export function interpolateCompanyVars(
+  template = '',
+  { db, customerName = 'cliente', customFields = {} }
+) {
   const hp = db.humanProfile || {};
   const company = db.settings?.companyName || 'Nossa Empresa';
   const attendant = hp.attendantName || 'Sofia';
   const role = hp.attendantRole || 'Consultora de Atendimento';
   const cleanFirst = (customerName || 'cliente').replace(/^@/, '').split(' ')[0];
 
-  return String(template || '')
+  let out = String(template || '')
     .replace(/\{\{\s*cliente\s*\}\}/gi, cleanFirst)
     .replace(/\{\{\s*nome\s*\}\}/gi, cleanFirst)
     .replace(/\{\{\s*empresa\s*\}\}/gi, company)
@@ -33,6 +37,16 @@ export function interpolateCompanyVars(template = '', { db, customerName = 'clie
     .replace(/\{\{\s*endereco\s*\}\}/gi, hp.address || 'atendimento online em todo o Brasil')
     .replace(/\{\{\s*horario\s*\}\}/gi, hp.businessHoursText || 'Segunda a Sexta das 08h às 18h')
     .replace(/\{\{\s*telefone\s*\}\}/gi, hp.contactPhone || '');
+
+  if (customFields && typeof customFields === 'object') {
+    for (const [k, v] of Object.entries(customFields)) {
+      const safeKey = k.replace(/[^a-zA-Z0-9_]/g, '');
+      if (safeKey) {
+        out = out.replace(new RegExp(`\\{\\{\\s*${safeKey}\\s*\\}\\}`, 'gi'), String(v ?? ''));
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -332,6 +346,19 @@ export function buildHumanCompanyContext(db) {
 2. Se o cliente demonstrar dúvida ou achar caro, reforce os benefícios, a garantia oficial da "${company}" e ofereça a condição no PIX (respeitando o desconto máximo autorizado).
 3. Conduza ativamente para a conversão: pergunte qual item ele prefere e ofereça gerar o PIX Copia-e-Cola agora ou enviar o link do cartão.`);
 
+  const activeCoupons = (db.coupons || []).filter(c => c.active !== false);
+  if (activeCoupons.length > 0) {
+    const cpnText = activeCoupons
+      .map(
+        c =>
+          `- Cupom "${c.code}": ${
+            c.type === 'percent' ? `${c.value}% OFF` : `R$ ${Number(c.value).toFixed(2)} OFF`
+          }${Number(c.minOrder) > 0 ? ` (mínimo R$ ${Number(c.minOrder).toFixed(2)})` : ''}`
+      )
+      .join('\n');
+    lines.push(`CUPONS DE DESCONTO OFICIAIS ATIVOS NESTA LOJA:\n${cpnText}`);
+  }
+
   if (Array.isArray(db.specificMessages) && db.specificMessages.length > 0) {
     const smText = db.specificMessages
       .filter(m => m.active !== false)
@@ -345,12 +372,208 @@ export function buildHumanCompanyContext(db) {
   return lines.join('\n\n');
 }
 
+function matchCouponInText(db, rawText = '', subtotal = 0) {
+  const upper = String(rawText || '').toUpperCase();
+  const activeCoupons = (db.coupons || []).filter(c => c.active !== false && c.code);
+  for (const c of activeCoupons) {
+    const code = String(c.code).toUpperCase();
+    if (upper.includes(code)) {
+      if (c.maxUses > 0 && Number(c.usesCount || 0) >= Number(c.maxUses)) continue;
+      if (Number(c.minOrder || 0) > 0 && subtotal > 0 && subtotal < Number(c.minOrder)) continue;
+      const discount =
+        c.type === 'percent'
+          ? subtotal * (Number(c.value || 0) / 100)
+          : Number(c.value || 0);
+      return {
+        coupon: c,
+        discount: Math.min(subtotal, Math.max(0, Number(discount.toFixed(2))))
+      };
+    }
+  }
+  return null;
+}
+
+function registerAutoOrderInDb(db, {
+  customerName,
+  customerContact,
+  channel,
+  prodName,
+  prodId,
+  subtotal,
+  discount = 0,
+  couponCode = '',
+  total,
+  pixCopyPaste
+}) {
+  db.orders = db.orders || [];
+  const number = String(1001 + db.orders.length);
+  const now = new Date().toISOString();
+  const order = {
+    id: `ord-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    number,
+    customerName: customerName || 'Cliente Chat',
+    customerPhone: customerContact || '',
+    channel: channel || 'whatsapp',
+    fulfillment: 'delivery',
+    address: '',
+    notes: 'Gerado automaticamente pelo Vendedor IA',
+    items: [{ id: prodId || 'item', name: prodName || 'Pedido', price: subtotal, qty: 1 }],
+    subtotal,
+    discount,
+    couponCode,
+    total,
+    status: 'pending_pix',
+    pixCopyPaste,
+    createdAt: now,
+    updatedAt: now
+  };
+  db.orders.unshift(order);
+  saveDb(db.companyId || null);
+  return order;
+}
+
+async function runManyChatStepsFromIndex({
+  db,
+  flow,
+  startIndex = 0,
+  customerName = '',
+  customerContact = '',
+  channel = 'whatsapp',
+  thread
+}) {
+  const appliedTags = [];
+  const replyBubbles = [];
+  const customFields = thread?.customFields || {};
+
+  const steps = flow.steps || [];
+  for (let i = startIndex; i < steps.length; i++) {
+    const step = steps[i];
+
+    if (step.type === 'condition_tag' && step.tag) {
+      const currentTags = new Set([...(thread?.tags || []), ...appliedTags]);
+      const hasIt = currentTags.has(step.tag);
+      const mode = step.conditionMode || 'has_tag'; // 'has_tag' | 'not_has_tag'
+      if ((mode === 'has_tag' && !hasIt) || (mode === 'not_has_tag' && hasIt)) {
+        break;
+      }
+    } else if (step.type === 'tag' && step.tag) {
+      appliedTags.push(step.tag);
+    } else if (step.type === 'delay') {
+      const sec = Math.min(3, Math.max(0, Number(step.seconds || 1)));
+      if (sec > 0) {
+        await new Promise(r => setTimeout(r, sec * 350));
+      }
+    } else if (step.type === 'message' && step.text) {
+      let msg = interpolateCompanyVars(step.text, { db, customerName, customFields });
+      if (Array.isArray(step.buttons) && step.buttons.length > 0) {
+        msg += '\n\n' + step.buttons.map((b, idx) => `[${idx + 1}] ${b}`).join('\n');
+      }
+      replyBubbles.push(msg);
+    } else if (step.type === 'capture' && step.varName) {
+      const promptMsg = interpolateCompanyVars(
+        step.text || `Por favor, informe seu ${step.varName}:`,
+        { db, customerName, customFields }
+      );
+      replyBubbles.push(promptMsg);
+      if (thread) {
+        thread.pendingManyChat = {
+          flowId: flow.id,
+          nextIndex: i + 1,
+          varName: String(step.varName).trim().replace(/[^a-zA-Z0-9_]/g, '') || 'resposta'
+        };
+      }
+      break; // Pausa execução até o cliente responder!
+    } else if (step.type === 'pix_offer') {
+      const activeProds = (db.catalog || []).filter(p => p.active !== false);
+      const chosen =
+        activeProds.find(p => p.id === step.productId) || activeProds[0] || null;
+      const amount =
+        Number(step.amount || 0) > 0
+          ? Number(step.amount)
+          : chosen
+          ? Number(chosen.promoPrice > 0 ? chosen.promoPrice : chosen.price || 97)
+          : 97;
+      const title = step.offerTitle || chosen?.name || 'Oferta Especial';
+
+      const pix = await generatePixCharge({
+        pixKey: db.pixConfig?.pixKey || 'financeiro@suaempresa.com.br',
+        merchantName: db.pixConfig?.merchantName || db.settings?.companyName || 'LOJA',
+        merchantCity: db.pixConfig?.merchantCity || 'SAO PAULO',
+        amount,
+        description: title
+      });
+
+      const order = registerAutoOrderInDb(db, {
+        customerName,
+        customerContact,
+        channel,
+        prodName: title,
+        prodId: chosen?.id || 'mc-pix',
+        subtotal: amount,
+        total: amount,
+        pixCopyPaste: pix.pixCopyPaste
+      });
+
+      replyBubbles.push(
+        `**Oferta Liberada — Pedido #${order.number}** (${title} • **R$ ${amount.toFixed(
+          2
+        )}**):\n\`\`\`text\n${pix.pixCopyPaste}\n\`\`\`\nCopie o código PIX acima e envie o comprovante aqui para liberação imediata!`
+      );
+    }
+  }
+
+  if (thread && appliedTags.length > 0) {
+    thread.tags = Array.from(new Set([...(thread.tags || []), ...appliedTags]));
+  }
+
+  return { appliedTags, replyBubbles };
+}
+
 /**
- * Executa Funis Estilo ManyChat (Gatilho -> Mensagem -> Tags -> Captura -> Oferta)
+ * Executa Funis Estilo ManyChat 2.0 (Gatilho -> Condição -> Tags -> Captura de Variáveis -> Delay -> PIX!)
  */
-export function tryExecuteManyChatFlow({ db, channel, text = '', customerName = '', thread }) {
+export async function tryExecuteManyChatFlow({
+  db,
+  channel,
+  text = '',
+  customerName = '',
+  customerContact = '',
+  thread
+}) {
+  if (!text.trim()) return null;
+
+  // 1) Se a conversa estava aguardando captura de uma variável de um passo anterior do ManyChat, salva e continua!
+  if (thread?.pendingManyChat) {
+    const pending = thread.pendingManyChat;
+    delete thread.pendingManyChat;
+    const targetFlow = (db.manychatFlows || []).find(f => f.id === pending.flowId);
+    if (targetFlow) {
+      thread.customFields = {
+        ...(thread.customFields || {}),
+        [pending.varName]: text.trim()
+      };
+      const resumed = await runManyChatStepsFromIndex({
+        db,
+        flow: targetFlow,
+        startIndex: pending.nextIndex,
+        customerName,
+        customerContact,
+        channel,
+        thread
+      });
+      if (resumed.replyBubbles.length > 0) {
+        return {
+          flowName: targetFlow.name,
+          appliedTags: resumed.appliedTags,
+          publicCommentReply: '',
+          replyText: resumed.replyBubbles.join('\n\n')
+        };
+      }
+    }
+  }
+
   const flows = (db.manychatFlows || []).filter(f => f.active !== false);
-  if (!flows.length || !text.trim()) return null;
+  if (!flows.length) return null;
 
   const lower = text.trim().toLowerCase();
 
@@ -370,35 +593,28 @@ export function tryExecuteManyChatFlow({ db, channel, text = '', customerName = 
 
     if (matched) {
       flow.runsCount = (flow.runsCount || 0) + 1;
-      const appliedTags = [];
-      const replyBubbles = [];
+      const executed = await runManyChatStepsFromIndex({
+        db,
+        flow,
+        startIndex: 0,
+        customerName,
+        customerContact,
+        channel,
+        thread
+      });
 
-      for (const step of flow.steps || []) {
-        if (step.type === 'tag' && step.tag) {
-          appliedTags.push(step.tag);
-        } else if (step.type === 'message' && step.text) {
-          let msg = interpolateCompanyVars(step.text, { db, customerName });
-          if (Array.isArray(step.buttons) && step.buttons.length > 0) {
-            msg +=
-              '\n\n' +
-              step.buttons.map((b, i) => `[${i + 1}] ${b}`).join('\n');
-          }
-          replyBubbles.push(msg);
-        }
-      }
-
-      if (thread && appliedTags.length > 0) {
-        thread.tags = Array.from(new Set([...(thread.tags || []), ...appliedTags]));
-      }
-
-      if (replyBubbles.length > 0) {
+      if (executed.replyBubbles.length > 0) {
         return {
           flowName: flow.name,
-          appliedTags,
+          appliedTags: executed.appliedTags,
           publicCommentReply: flow.publicCommentReply
-            ? interpolateCompanyVars(flow.publicCommentReply, { db, customerName })
+            ? interpolateCompanyVars(flow.publicCommentReply, {
+                db,
+                customerName,
+                customFields: thread?.customFields
+              })
             : '',
-          replyText: replyBubbles.join('\n\n')
+          replyText: executed.replyBubbles.join('\n\n')
         };
       }
     }
@@ -429,7 +645,133 @@ export async function generateHumanAttendantReply({
   const activeProducts = (db.catalog || []).filter(p => p.active !== false);
   const matchedProd = matchCatalogProduct(activeProducts, msg);
 
-  // 1) Pedido de Compra / Escolha de Item ("quero o 1", "quero comprar", "manda o pix", "fechar pedido")
+  // 0A) Consulta e Aprovação Automática de Ordem de Serviço (OS de Informática / Assistência Técnica!)
+  if (Array.isArray(db.serviceOrders) && db.serviceOrders.length > 0 && db.storeConfig?.enabledMenus?.tech_os !== false) {
+    const cleanCustPhone = String(customerContact || '').replace(/\D/g, '');
+    const osNumMatch = msg.match(/(?:os\s*#?|protocolo\s*#?|#)\s*(5\d{3,5})\b/i) || msg.match(/\b(5\d{3})\b/);
+
+    const findClientOs = onlyWaitingApproval =>
+      db.serviceOrders.find(o => {
+        if (onlyWaitingApproval && o.status !== 'waiting_approval') return false;
+        if (osNumMatch && String(o.osNumber) === osNumMatch[1]) return true;
+        if (
+          cleanCustPhone &&
+          cleanCustPhone.length >= 8 &&
+          String(o.customerPhone || '').replace(/\D/g, '').endsWith(cleanCustPhone.slice(-8))
+        ) {
+          return true;
+        }
+        return normalizeSimple(o.customerName) === normalizeSimple(customerName);
+      });
+
+    const isApprovingOs =
+      lower === 'aprovo' ||
+      lower.includes('aprovo o orcamento') ||
+      lower.includes('orcamento aprovado') ||
+      lower.includes('pode fazer o servico') ||
+      lower.includes('autorizo o conserto') ||
+      lower.includes('pode consertar');
+
+    if (isApprovingOs) {
+      const waitingOs = findClientOs(true);
+      if (waitingOs) {
+        waitingOs.status = 'approved_repair';
+        waitingOs.updatedAt = new Date().toISOString();
+        saveDb(db.companyId || null);
+        return `Perfeito, ${customerName.replace(/^@/, '').split(' ')[0]}! Registrei sua **APROVAÇÃO da OS #${
+          waitingOs.osNumber
+        }** (**${waitingOs.deviceType} ${waitingOs.brandModel}**) no valor de **R$ ${Number(
+          waitingOs.total || 0
+        ).toFixed(2)}** (${waitingOs.warrantyDays || 90} dias de garantia)!\n\nNossa bancada técnica da **${company}** já iniciou o serviço e te aviso aqui assim que estiver pronto para retirada!`;
+      }
+    }
+
+    const asksOsStatus =
+      Boolean(osNumMatch) ||
+      lower.includes('minha os') ||
+      lower.includes('status da os') ||
+      lower.includes('meu notebook') ||
+      lower.includes('meu pc') ||
+      lower.includes('meu computador') ||
+      lower.includes('meu aparelho') ||
+      lower.includes('ficou pronto');
+
+    if (asksOsStatus) {
+      const foundOs = findClientOs(false);
+      if (foundOs) {
+        const osStatusMap = {
+          received: 'Recebido na Bancada (Aguardando fila de diagnóstico)',
+          diagnosing: 'Em Diagnóstico e Testes na Bancada',
+          waiting_approval: 'Diagnóstico Concluído — AGUARDANDO SUA APROVAÇÃO!',
+          approved_repair: 'Orçamento Aprovado — Em Manutenção / Montagem',
+          ready: 'PRONTO E TESTADO PARA RETIRADA!',
+          delivered: 'Entregue (Garantia Ativa)',
+          cancelled: 'Cancelada'
+        };
+
+        let actionFooter = 'Qualquer dúvida sobre sua bancada é só chamar!';
+        if (foundOs.status === 'waiting_approval') {
+          actionFooter = `Para autorizar o início imediato na **${company}**, basta responder **"APROVO"** aqui mesmo!`;
+        } else if (foundOs.status === 'ready' && Number(foundOs.total) > 0) {
+          const pixOs = await generatePixCharge({
+            pixKey: db.pixConfig?.pixKey || 'financeiro@suaempresa.com.br',
+            merchantName: db.pixConfig?.merchantName || company,
+            merchantCity: db.pixConfig?.merchantCity || 'SAO PAULO',
+            amount: Number(foundOs.total),
+            description: `OS ${foundOs.osNumber}`
+          });
+          actionFooter = `Você já pode retirar no balcão! Se quiser adiantar pelo **PIX Copia e Cola**:\n\`\`\`text\n${pixOs.pixCopyPaste}\n\`\`\``;
+        }
+
+        return `Consultei sua **Ordem de Serviço #${foundOs.osNumber}** na bancada da **${company}**:\n\n- **Equipamento:** ${foundOs.deviceType} — ${foundOs.brandModel}\n- **Status Atual:** **${
+          osStatusMap[foundOs.status] || foundOs.status
+        }**${foundOs.technicalReport ? `\n- **Laudo Técnico:** ${foundOs.technicalReport}` : ''}${
+          Number(foundOs.total) > 0
+            ? `\n- **Valor Total:** R$ ${Number(foundOs.total).toFixed(2)} _(${foundOs.warrantyDays || 90} dias de garantia)_`
+            : ''
+        }\n\n${actionFooter}`;
+      }
+    }
+  }
+
+  // 0) Rastreio automático de Status de Pedido (#1001 / "cadê meu pedido" / "status do pedido")
+  const orderNumMatch = msg.match(/#?(\d{4,6})\b/);
+  const asksOrderStatus =
+    lower.includes('meu pedido') ||
+    lower.includes('status do pedido') ||
+    lower.includes('rastrear pedido') ||
+    lower.includes('cade meu pedido') ||
+    (orderNumMatch && lower.includes('pedido'));
+
+  if (asksOrderStatus && Array.isArray(db.orders) && db.orders.length > 0) {
+    const cleanPhone = String(customerContact || '').replace(/\D/g, '');
+    const foundOrd = db.orders.find(o => {
+      if (orderNumMatch && String(o.number) === orderNumMatch[1]) return true;
+      if (cleanPhone && cleanPhone.length >= 8 && String(o.customerPhone || '').replace(/\D/g, '').endsWith(cleanPhone.slice(-8))) {
+        return true;
+      }
+      return normalizeSimple(o.customerName) === normalizeSimple(customerName);
+    });
+
+    if (foundOrd) {
+      const statusLabels = {
+        pending_pix: 'Aguardando confirmação do PIX',
+        paid: 'Pagamento Confirmado (Em separação)',
+        preparing: 'Em Preparo / Separação na Loja',
+        shipped: foundOrd.fulfillment === 'pickup' ? 'Pronto para Retirada no Balcão!' : 'Saiu para Entrega!',
+        completed: 'Entregue / Concluído',
+        cancelled: 'Cancelado'
+      };
+      return `Localizei seu **Pedido #${foundOrd.number}** aqui na **${company}**!\n\n- **Itens:** ${(foundOrd.items || [])
+        .map(i => `${i.qty}x ${i.name}`)
+        .join(', ')}\n- **Valor Total:** R$ ${Number(foundOrd.total || 0).toFixed(2)}\n- **Status Atual:** **${
+        statusLabels[foundOrd.status] || foundOrd.status
+      }**\n\nQualquer dúvida estou à disposição por aqui!`;
+    }
+  }
+
+  // 1) Pedido de Compra / Escolha de Item + Validação Automática de Cupom + Criação do Pedido #100X!
+  const hasCouponMention = Boolean(matchCouponInText(db, msg, 999999));
   const wantsToBuy =
     lower.includes('pix') ||
     lower.includes('quero comprar') ||
@@ -439,13 +781,27 @@ export async function generateHumanAttendantReply({
     lower.includes('fechar pedido') ||
     lower.includes('quero pagar') ||
     lower.includes('quero assinar') ||
+    (hasCouponMention && Boolean(matchedProd)) ||
     /^(?:quero o|quero a|opcao|opção|item)\s*\d{1,2}\b/.test(lower);
 
   if (wantsToBuy) {
     const chosenProd = matchedProd || activeProducts[0];
-    const finalAmount = chosenProd
+    const baseAmount = chosenProd
       ? Number(chosenProd.promoPrice > 0 ? chosenProd.promoPrice : chosenProd.price)
       : 97.0;
+
+    const cpnHit = matchCouponInText(db, msg, baseAmount);
+    let discountApplied = 0;
+    let couponLine = '';
+    let appliedCode = '';
+    if (cpnHit) {
+      discountApplied = cpnHit.discount;
+      appliedCode = cpnHit.coupon.code;
+      cpnHit.coupon.usesCount = Number(cpnHit.coupon.usesCount || 0) + 1;
+      couponLine = `\n- **Cupom Aplicado (\`${appliedCode}\`):** - R$ ${discountApplied.toFixed(2)}`;
+    }
+
+    const finalAmount = Math.max(0, Number((baseAmount - discountApplied).toFixed(2)));
 
     const pixData = await generatePixCharge({
       pixKey: db.pixConfig?.pixKey || 'financeiro@suaempresa.com.br',
@@ -453,6 +809,19 @@ export async function generateHumanAttendantReply({
       merchantCity: db.pixConfig?.merchantCity || 'SAO PAULO',
       amount: finalAmount,
       description: chosenProd?.name || company
+    });
+
+    const createdOrder = registerAutoOrderInDb(db, {
+      customerName,
+      customerContact,
+      channel,
+      prodName: chosenProd?.name || 'Pedido Direto',
+      prodId: chosenProd?.id || 'item-1',
+      subtotal: baseAmount,
+      discount: discountApplied,
+      couponCode: appliedCode,
+      total: finalAmount,
+      pixCopyPaste: pixData.pixCopyPaste
     });
 
     const checkoutBlock = chosenProd?.checkoutUrl
@@ -472,19 +841,19 @@ export async function generateHumanAttendantReply({
       );
     }
     const logisticsNote =
-      postBuyQuestions.length > 0 ? `\n**Para agilizar seu pedido:**\n${postBuyQuestions.join('\n')}\n` : '';
+      postBuyQuestions.length > 0 ? `\n**Para agilizar seu Pedido #${createdOrder.number}:**\n${postBuyQuestions.join('\n')}\n` : '';
 
-    return `Excelente escolha, ${customerName.replace(/^@/, '').split(' ')[0]}! Aqui é ${attendant} da **${company}** e já gerei seu pedido referente a **${
+    return `Excelente escolha, ${customerName.replace(/^@/, '').split(' ')[0]}! Aqui é ${attendant} da **${company}** e já registrei seu **Pedido #${createdOrder.number}** referente a **${
       chosenProd?.name || 'seu pedido'
-    }** no valor de **R$ ${finalAmount.toFixed(2)}**:
-
+    }**:${couponLine}
+- **Valor Final no PIX:** **R$ ${finalAmount.toFixed(2)}**
 - **Chave PIX:** \`${pixData.pixKey}\`
 
 - **PIX Copia e Cola Oficial:**
 \`\`\`text
 ${pixData.pixCopyPaste}
 \`\`\`${checkoutBlock}${logisticsNote}
-Assim que concluir o pagamento, me envie o comprovante por aqui que eu já confirmo e libero tudo para você imediatamente!`;
+Assim que concluir o pagamento, me envie o comprovante por aqui que eu já confirmo seu **Pedido #${createdOrder.number}** imediatamente!`;
   }
 
   // 1B) Sistema Inteligente de Marcação de Consultas, Horários e Atendimentos (com verificação real de agenda!)

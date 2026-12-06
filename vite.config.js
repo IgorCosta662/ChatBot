@@ -17,6 +17,10 @@ export default defineConfig({
       '/widget-demo.html': {
         target: 'http://localhost:3001',
         changeOrigin: true,
+      },
+      '/loja': {
+        target: 'http://localhost:3001',
+        changeOrigin: true,
       }
     }
   }
