@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Search, Zap, MessageSquare, Smartphone, ShoppingBag, Inbox, Settings, Calendar, ClipboardList, X } from 'lucide-react';
+import { Search, Zap, MessageSquare, Smartphone, ShoppingBag, Inbox, Settings, Calendar, ClipboardList, Wrench, X } from 'lucide-react';
 
 export default function CommandPalette({
   open,
@@ -88,6 +88,17 @@ export default function CommandPalette({
             group: 'Navegação',
             icon: ClipboardList,
             run: () => onNavigate('orders')
+          }
+        ]
+      : []),
+    ...(isEnabled('tech_os')
+      ? [
+          {
+            id: 'nav-tech-os',
+            label: `Abrir ${db.storeConfig?.menuLabels?.tech_os || 'Bancada Técnica (OS) & Montador de PC Gamer'}`,
+            group: 'Navegação',
+            icon: Wrench,
+            run: () => onNavigate('tech_os')
           }
         ]
       : []),

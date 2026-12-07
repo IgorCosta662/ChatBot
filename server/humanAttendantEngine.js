@@ -677,7 +677,7 @@ export async function generateHumanAttendantReply({
       if (waitingOs) {
         waitingOs.status = 'approved_repair';
         waitingOs.updatedAt = new Date().toISOString();
-        saveDb(db.companyId || null);
+        if (db.companyId) saveDb(db.companyId);
         return `Perfeito, ${customerName.replace(/^@/, '').split(' ')[0]}! Registrei sua **APROVAÇÃO da OS #${
           waitingOs.osNumber
         }** (**${waitingOs.deviceType} ${waitingOs.brandModel}**) no valor de **R$ ${Number(

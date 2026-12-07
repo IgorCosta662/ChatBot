@@ -19,7 +19,8 @@ import {
   Save,
   Eye,
   EyeOff,
-  ClipboardList
+  ClipboardList,
+  Wrench
 } from 'lucide-react';
 
 const MENU_ITEMS_META = [
@@ -46,6 +47,12 @@ const MENU_ITEMS_META = [
     label: 'Pedidos, PDV, Cupons & Vitrine Online',
     desc: 'Comandas 80mm, frente de caixa, cupons, cashback e link /loja',
     icon: ClipboardList
+  },
+  {
+    id: 'tech_os',
+    label: 'Bancada Técnica (OS) & Montador de PC Gamer',
+    desc: 'Ordens de Serviço #5001, laudo 2 vias e Monte seu PC (ative p/ Informática / Assistência)',
+    icon: Wrench
   },
   {
     id: 'agenda',
@@ -238,6 +245,7 @@ export default function StoreMenusConfigTab({ db, onSaveStoreConfig, onShowSaved
     menuLabels: {
       sales: db.storeConfig?.menuLabels?.sales || 'Vendas & PIX',
       orders: db.storeConfig?.menuLabels?.orders || 'Pedidos & PDV',
+      tech_os: db.storeConfig?.menuLabels?.tech_os || 'Bancada / OS',
       agenda: db.storeConfig?.menuLabels?.agenda || 'Agenda'
     },
     enabledMenus: {
@@ -248,6 +256,7 @@ export default function StoreMenusConfigTab({ db, onSaveStoreConfig, onShowSaved
       manychat: true,
       sales: true,
       orders: true,
+      tech_os: false,
       agenda: true,
       inbox: true,
       personas: true,
@@ -279,6 +288,7 @@ export default function StoreMenusConfigTab({ db, onSaveStoreConfig, onShowSaved
       menuLabels: {
         sales: db.storeConfig?.menuLabels?.sales || 'Vendas & PIX',
         orders: db.storeConfig?.menuLabels?.orders || 'Pedidos & PDV',
+        tech_os: db.storeConfig?.menuLabels?.tech_os || 'Bancada / OS',
         agenda: db.storeConfig?.menuLabels?.agenda || 'Agenda'
       },
       enabledMenus: {
@@ -349,7 +359,7 @@ export default function StoreMenusConfigTab({ db, onSaveStoreConfig, onShowSaved
             </p>
           </div>
           <span className="px-3 py-1 rounded-full bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-bold shrink-0">
-            {activeCount} de 13 menus visíveis
+            {activeCount} de 14 menus visíveis
           </span>
         </div>
 
@@ -433,7 +443,7 @@ export default function StoreMenusConfigTab({ db, onSaveStoreConfig, onShowSaved
         </div>
 
         {/* Rótulos Customizados */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 p-4 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
           <div>
             <label className="text-xs font-semibold text-emerald-400">
               Nome do Menu de Catálogo / Vendas
@@ -446,7 +456,7 @@ export default function StoreMenusConfigTab({ db, onSaveStoreConfig, onShowSaved
                   menuLabels: { ...cfg.menuLabels, sales: e.target.value }
                 })
               }
-              placeholder="Ex: Produtos & PIX / Cardápio"
+              placeholder="Ex: Produtos & PIX / Hardware"
               className="w-full mt-1 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-700 text-xs font-bold"
             />
           </div>
@@ -464,6 +474,23 @@ export default function StoreMenusConfigTab({ db, onSaveStoreConfig, onShowSaved
                 })
               }
               placeholder="Ex: Pedidos & PDV / Comandas"
+              className="w-full mt-1 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-700 text-xs font-bold"
+            />
+          </div>
+
+          <div>
+            <label className="text-xs font-semibold text-indigo-400">
+              Nome do Menu de Informática / OS
+            </label>
+            <input
+              value={cfg.menuLabels?.tech_os || ''}
+              onChange={e =>
+                setCfg({
+                  ...cfg,
+                  menuLabels: { ...cfg.menuLabels, tech_os: e.target.value }
+                })
+              }
+              placeholder="Ex: Bancada / OS / Monte seu PC"
               className="w-full mt-1 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-700 text-xs font-bold"
             />
           </div>

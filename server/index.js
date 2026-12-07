@@ -1908,7 +1908,7 @@ app.put('/api/loyalty/config', (req, res) => {
 // ============================================================================
 // 7F. ORDENS DE SERVIÇO TÉCNICAS (OS BANCADA / INFORMÁTICA / ASSISTÊNCIA)
 // ============================================================================
-app.post('/api/service-orders', (req, res) => {
+app.post('/api/service-orders', async (req, res) => {
   const cid = resolveReqCompanyId(req);
   const db = getDb(cid);
   db.serviceOrders = db.serviceOrders || [];
@@ -1946,7 +1946,22 @@ app.post('/api/service-orders', (req, res) => {
   else db.serviceOrders.unshift(item);
 
   saveDb(cid);
-  res.json({ ok: true, serviceOrder: item });
+
+  let whatsappSent = false;
+  if (body.notifyWhatsApp && item.customerPhone) {
+    const digits = String(item.customerPhone).replace(/\D/g, '');
+    if (digits.length >= 10) {
+      try {
+        const company = db.settings?.companyName || 'Assistência Técnica';
+        const fullPhone = digits.startsWith('55') ? digits : `55${digits}`;
+        const msg = `Olá, *${item.customerName}*! Confirmamos a entrada do seu equipamento (*${item.deviceType} ${item.brandModel}*) na bancada da *${company}* sob a *OS #${item.osNumber}*. Acompanhe quando quiser enviando *#${item.osNumber}* por aqui!`;
+        await sendWhatsAppQrMessage(fullPhone, msg, true, cid);
+        whatsappSent = true;
+      } catch {}
+    }
+  }
+
+  res.json({ ok: true, serviceOrder: item, whatsappSent });
 });
 
 app.patch('/api/service-orders/:id', async (req, res) => {

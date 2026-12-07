@@ -344,7 +344,7 @@
       "customerName": "Cliente Teste",
       "customerContact": "",
       "status": "bot",
-      "unread": 1,
+      "unread": 0,
       "updatedAt": "2026-12-04T10:32:23.940Z",
       "messages": [
         {
@@ -543,6 +543,86 @@
       "failedCount": 0,
       "totalTargets": 2,
       "createdAt": "2026-12-03T17:05:18.379Z"
+    }
+  ],
+  "coupons": [
+    {
+      "id": "cpn-1",
+      "code": "VIP10",
+      "type": "percent",
+      "value": 10,
+      "minOrder": 0,
+      "maxUses": 500,
+      "usesCount": 3,
+      "active": true,
+      "description": "10% de desconto especial para fechamento rápido no PIX"
+    },
+    {
+      "id": "cpn-2",
+      "code": "BEMVINDO20",
+      "type": "fixed",
+      "value": 20,
+      "minOrder": 120,
+      "maxUses": 200,
+      "usesCount": 1,
+      "active": true,
+      "description": "R$ 20,00 OFF na primeira compra acima de R$ 120"
+    }
+  ],
+  "orders": [
+    {
+      "id": "ord-demo-1",
+      "number": "1001",
+      "customerName": "Roberto Almeida",
+      "customerPhone": "5521987651122",
+      "channel": "whatsapp",
+      "fulfillment": "delivery",
+      "address": "Av. Atlântica, 500 - Copacabana, RJ",
+      "notes": "Pagamento via PIX confirmado",
+      "items": [
+        {
+          "id": "prd-2",
+          "name": "Plano Pro Omnichannel (Mais Vendido)",
+          "price": 197,
+          "qty": 1
+        }
+      ],
+      "subtotal": 197,
+      "discount": 0,
+      "couponCode": "",
+      "total": 197,
+      "status": "paid",
+      "pixCopyPaste": "",
+      "createdAt": "2026-12-07T22:01:56.180Z",
+      "updatedAt": "2026-12-07T22:01:56.180Z"
+    }
+  ],
+  "loyaltyConfig": {
+    "enabled": true,
+    "cashbackPercent": 5,
+    "vipMinSpent": 500,
+    "rewardMessage": "Parabéns! Você acumulou {{cashback}} de Cashback VIP para usar no seu próximo pedido conosco!"
+  },
+  "serviceOrders": [
+    {
+      "id": "os-demo-1",
+      "osNumber": "5001",
+      "customerName": "Carlos Eduardo",
+      "customerPhone": "5511988887777",
+      "deviceType": "Notebook",
+      "brandModel": "Acer Nitro 5 AN515 (Core i5 / GTX 1650)",
+      "serialNumber": "SN-ACER-99281",
+      "accessories": "Carregador original 135W",
+      "devicePassword": "",
+      "reportedIssue": "Aquecendo muito em jogos e demorando para iniciar o Windows.",
+      "technicalReport": "Coolers obstruídos, pasta térmica ressecada e HD mecânico lento. Recomendado upgrade SSD NVMe 500GB + higienização completa c/ pasta térmica prata.",
+      "partsTotal": 260,
+      "laborTotal": 150,
+      "total": 410,
+      "warrantyDays": 90,
+      "status": "waiting_approval",
+      "createdAt": "2026-12-07T22:01:56.180Z",
+      "updatedAt": "2026-12-07T22:01:56.180Z"
     }
   ],
   "memories": [
@@ -759,13 +839,15 @@
     }
   },
   "storeConfig": {
-    "id": "suplementos_loja",
-    "label": "Loja de Suplementos & Fitness (Sem Agenda)",
-    "badge": "Sem Agenda • Foco Produtos & Combos",
-    "description": "Oculta a Agenda automaticamente e ativa Catálogo por Categoria, Frete Grátis acima de R$ X, Motoboy, escolha de Sabor e PIX.",
-    "businessMode": "products_only",
+    "id": "hibrido_assistencia",
+    "label": "Celulares, Oficina ou Assistência Geral (Catálogo + Bancada OS + Agenda)",
+    "badge": "Vendas + Ordens de Serviço + Agenda",
+    "description": "Mantém Catálogo de Produtos, Fila de Pedidos, Ordens de Serviço (OS) e Agenda de Revisão/Bancada todos ativos.",
+    "businessMode": "hybrid",
     "menuLabels": {
-      "sales": "Produtos & PIX",
+      "sales": "Vendas & PIX",
+      "orders": "Pedidos & PDV",
+      "tech_os": "Ordens (OS)",
       "agenda": "Agenda"
     },
     "enabledMenus": {
@@ -775,7 +857,9 @@
       "bots": true,
       "manychat": true,
       "sales": true,
-      "agenda": false,
+      "orders": true,
+      "tech_os": true,
+      "agenda": true,
       "inbox": true,
       "personas": true,
       "knowledge": true,
@@ -784,15 +868,15 @@
     },
     "operations": {
       "hasDelivery": true,
-      "deliveryRegionAndTime": "Motoboy expresso no mesmo dia e envio para todo o Brasil",
-      "freeShippingThreshold": 199,
+      "deliveryRegionAndTime": "Envio de produtos e agendamento técnico presencial",
+      "freeShippingThreshold": 0,
       "allowStorePickup": true,
-      "pickupInstructions": "Retirada imediata no balcão após confirmação do PIX",
+      "pickupInstructions": "Retirada ou entrega técnica na loja",
       "askDeliveryAddressOnBuy": true,
       "autoSuggestCombos": true,
-      "orderVariationQuestion": "Qual sabor de sua preferência (ex: Chocolate, Morango ou Baunilha)?"
+      "orderVariationQuestion": ""
     },
-    "presetId": "suplementos_loja"
+    "presetId": "hibrido_assistencia"
   },
   "analytics": {
     "totalMessages": 15,
@@ -839,7 +923,7 @@
     "Enterprise"
   ],
   "bookingConfig": {
-    "enabled": false,
+    "enabled": true,
     "bookingLabel": "Atendimento / Consulta",
     "slotDurationMinutes": 60,
     "workDays": [

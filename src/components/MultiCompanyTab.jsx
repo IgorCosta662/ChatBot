@@ -35,7 +35,8 @@ import {
   Briefcase,
   Plane,
   Boxes,
-  ClipboardList
+  ClipboardList,
+  Cpu
 } from 'lucide-react';
 
 const TEMPLATE_ICONS = {
@@ -60,6 +61,7 @@ const TEMPLATE_ICONS = {
   atacado_b2b: Boxes,
   farmacia: Pill,
   informatica: Monitor,
+  informatica_gamer: Cpu,
   loja: Store,
   servicos: Stethoscope,
   delivery: UtensilsCrossed,
@@ -528,6 +530,20 @@ export default function MultiCompanyTab({
                     title="Abrir Pedidos, PDV, Cupons e Vitrine Online desta loja"
                   >
                     <ClipboardList className="w-3.5 h-3.5 text-pink-400" /> {comp.ordersLabel || 'Pedidos & PDV'}
+                  </button>
+                )}
+
+                {comp.hasTechOs && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!isCurrent) await onSelectCompany(comp.id);
+                      onNavigate?.('tech_os');
+                    }}
+                    className="py-2 px-3 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-700 text-xs font-semibold flex items-center gap-1"
+                    title="Abrir Bancada Técnica (OS) e Montador de PC Gamer desta loja"
+                  >
+                    <Wrench className="w-3.5 h-3.5 text-sky-400" /> {comp.techOsLabel || 'Bancada / OS'}
                   </button>
                 )}
 

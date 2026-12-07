@@ -166,8 +166,9 @@ export default function TechServiceOrdersView({
         return false;
       }
       if (!q) return true;
+      const num = String(os.osNumber || os.number || '');
       return (
-        String(os.number || '').includes(q) ||
+        num.includes(q) ||
         (os.customerName || '').toLowerCase().includes(q) ||
         (os.customerPhone || '').toLowerCase().includes(q) ||
         (os.brandModel || '').toLowerCase().includes(q) ||
@@ -227,6 +228,7 @@ export default function TechServiceOrdersView({
   };
 
   const handlePrintOs = os => {
+    const osNum = os.osNumber || os.number || '5001';
     const statusLabel = OS_STATUS_META[os.status]?.label || os.status;
     const createdStr = os.createdAt
       ? new Date(os.createdAt).toLocaleString('pt-BR')
@@ -235,7 +237,7 @@ export default function TechServiceOrdersView({
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8" />
-<title>OS #${escapeHtml(os.number)} - ${escapeHtml(companyName)}</title>
+<title>OS #${escapeHtml(osNum)} - ${escapeHtml(companyName)}</title>
 <style>
   body { font-family: Arial, Helvetica, sans-serif; color: #111; margin: 18px; font-size: 12px; }
   .copy-box { border: 1.5px solid #222; border-radius: 8px; padding: 14px; margin-bottom: 18px; }
@@ -261,7 +263,7 @@ export default function TechServiceOrdersView({
         <div class="title">${escapeHtml(companyName)}</div>
         <div>${escapeHtml(via)} • Emitido em ${escapeHtml(createdStr)}</div>
       </div>
-      <div class="os-num">OS #${escapeHtml(os.number)}</div>
+      <div class="os-num">OS #${escapeHtml(osNum)}</div>
     </div>
     <div class="grid">
       <div><strong>Cliente:</strong> ${escapeHtml(os.customerName)}</div>
@@ -288,7 +290,7 @@ export default function TechServiceOrdersView({
       <span>TOTAL: ${escapeHtml(formatBRL(os.total || 0))}</span>
     </div>
     <div class="terms">
-      Condições: O cliente autoriza a análise técnica do equipamento descrito acima. Equipamentos prontos não retirados em até 90 dias após aviso estarão sujeitos a taxa de guarda. A garantia de ${escapeHtml(os.warrantyDays || 90)} dias cobre exclusivamente o serviço/peça substituída, não cobrindo mau uso, quedas, oxidação ou picos elétricos. Acompanhe pelo WhatsApp informando <strong>#${escapeHtml(os.number)}</strong>.
+      Condições: O cliente autoriza a análise técnica do equipamento descrito acima. Equipamentos prontos não retirados em até 90 dias após aviso estarão sujeitos a taxa de guarda. A garantia de ${escapeHtml(os.warrantyDays || 90)} dias cobre exclusivamente o serviço/peça substituída, não cobrindo mau uso, quedas, oxidação ou picos elétricos. Acompanhe pelo WhatsApp informando <strong>#${escapeHtml(osNum)}</strong>.
     </div>
     <div class="signatures">
       <div class="sig-line">Assinatura do Responsável Técnico</div>
@@ -311,11 +313,12 @@ export default function TechServiceOrdersView({
   };
 
   const buildWhatsAppOsLink = os => {
+    const osNum = os.osNumber || os.number || '5001';
     const cleanPhone = String(os.customerPhone || '').replace(/\D/g, '');
     const fullPhone = cleanPhone.startsWith('55') ? cleanPhone : `55${cleanPhone}`;
     const st = OS_STATUS_META[os.status]?.label || os.status;
     let msg = `Olá *${os.customerName}*! Aqui é da *${companyName}*.\n\n`;
-    msg += `*Ordem de Serviço #${os.number}*\n`;
+    msg += `*Ordem de Serviço #${osNum}*\n`;
     msg += `Equipamento: *${os.deviceType} ${os.brandModel}*\n`;
     msg += `Status: *${st}*\n`;
     if (os.technicalReport) msg += `Laudo Técnico: ${os.technicalReport}\n`;
@@ -440,8 +443,9 @@ export default function TechServiceOrdersView({
       }))
     };
     const created = await onCreateOrder(orderPayload);
-    if (created?.id) {
-      setCreatedPcOrder(created);
+    const ord = created?.order || created;
+    if (ord?.id) {
+      setCreatedPcOrder(ord);
     }
   };
 
@@ -899,7 +903,7 @@ export default function TechServiceOrdersView({
                     <div className="space-y-1.5 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="px-2.5 py-0.5 rounded-lg bg-indigo-600 text-white text-xs font-extrabold">
-                          OS #{os.number}
+                          OS #{os.osNumber || os.number}
                         </span>
                         <span
                           className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${stMeta.cls}`}
@@ -1245,10 +1249,14 @@ export default function TechServiceOrdersView({
                 <div className="font-bold text-indigo-300">
                   Pedido #{createdPcOrder.number} gerado em Pedidos & PDV!
                 </div>
-                {createdPcOrder.pixPayload && (
+                {(createdPcOrder.pixCopyPaste || createdPcOrder.pixPayload) && (
                   <button
                     type="button"
-                    onClick={() => navigator.clipboard.writeText(createdPcOrder.pixPayload)}
+                    onClick={() =>
+                      navigator.clipboard.writeText(
+                        createdPcOrder.pixCopyPaste || createdPcOrder.pixPayload
+                      )
+                    }
                     className="w-full py-1.5 rounded-lg bg-indigo-600 text-white text-[11px] font-bold"
                   >
                     Copiar PIX Copia e Cola ({formatBRL(createdPcOrder.total)})

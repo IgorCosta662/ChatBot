@@ -20,7 +20,8 @@ import {
   Calendar,
   Bell,
   Lock,
-  ClipboardList
+  ClipboardList,
+  Wrench
 } from 'lucide-react';
 import ChatStudioView from './components/ChatStudioView.jsx';
 import BotsControlCenterView from './components/BotsControlCenterView.jsx';
@@ -28,6 +29,7 @@ import MultiScreenMonitorView from './components/MultiScreenMonitorView.jsx';
 import ManyChatStudioView from './components/ManyChatStudioView.jsx';
 import CatalogCampaignsView from './components/CatalogCampaignsView.jsx';
 import OrdersPosLoyaltyView from './components/OrdersPosLoyaltyView.jsx';
+import TechServiceOrdersView from './components/TechServiceOrdersView.jsx';
 import AppointmentsAgendaView from './components/AppointmentsAgendaView.jsx';
 import CommandPalette from './components/CommandPalette.jsx';
 import PersonasPromptsView from './components/PersonasPromptsView.jsx';
@@ -70,7 +72,7 @@ export default function App() {
     }
     const enabled = db?.storeConfig?.enabledMenus;
     if (enabled && activeNav !== 'settings' && enabled[activeNav] === false) {
-      const order = ['whatsapp', 'orders', 'sales', 'inbox', 'studio', 'bots', 'manychat', 'settings'];
+      const order = ['whatsapp', 'orders', 'tech_os', 'sales', 'inbox', 'studio', 'bots', 'manychat', 'settings'];
       const fallback = order.find(id => id === 'settings' || enabled[id] !== false) || 'settings';
       setActiveNav(fallback);
     }
@@ -523,6 +525,14 @@ export default function App() {
       badge: (db.orders || []).filter(o => o.status === 'pending_pix').length
     },
     {
+      id: 'tech_os',
+      label: customLabels.tech_os?.trim() || 'Bancada / OS',
+      icon: Wrench,
+      badge: (db.serviceOrders || []).filter(
+        o => o.status !== 'delivered' && o.status !== 'cancelled'
+      ).length
+    },
+    {
       id: 'agenda',
       label: customLabels.agenda?.trim() || 'Agenda',
       icon: Calendar,
@@ -857,6 +867,46 @@ export default function App() {
                 body: JSON.stringify(cfg)
               });
               await fetchBootstrap();
+            }}
+          />
+        )}
+
+        {activeNav === 'tech_os' && (
+          <TechServiceOrdersView
+            db={db}
+            onSaveServiceOrder={async payload => {
+              const r = await fetch('/api/service-orders', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+              });
+              const data = await r.json();
+              await fetchBootstrap();
+              return data;
+            }}
+            onUpdateServiceOrder={async (id, patch) => {
+              const r = await fetch(`/api/service-orders/${id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(patch)
+              });
+              const data = await r.json();
+              await fetchBootstrap();
+              return data;
+            }}
+            onDeleteServiceOrder={async id => {
+              await fetch(`/api/service-orders/${id}`, { method: 'DELETE' });
+              await fetchBootstrap();
+            }}
+            onCreateOrder={async payload => {
+              const r = await fetch('/api/orders', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+              });
+              const data = await r.json();
+              await fetchBootstrap();
+              return data;
             }}
           />
         )}
